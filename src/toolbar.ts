@@ -104,6 +104,7 @@ export function buildToolbar(
     </div>
     <div class="vs-sep"></div>
     <div class="vs-group">
+      <button class="vs-btn" data-cmd="ocr" title="Copy text (Ctrl+Shift+C)">${icon("ocr")}</button>
       <button class="vs-btn" data-cmd="pin" title="Pin on top">${icon("pin")}</button>
       <button class="vs-btn" data-cmd="save" title="Save (Ctrl+S)">${icon("save")}</button>
       <button class="vs-btn vs-primary" data-cmd="copy" title="Copy (Enter)">${icon("copy")}</button>

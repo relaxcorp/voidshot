@@ -108,7 +108,10 @@ fn build_overlay_window(app: &AppHandle) -> Result<WebviewWindow> {
 }
 
 /// Grab the screen and hand the frozen frame to the reused overlay editor.
-fn begin_capture(app: &AppHandle, source: &str) -> Result<()> {
+/// `mode` is passed through to the overlay page: "edit" opens the editor,
+/// "quick" copies the region as soon as it is selected, "text" copies the text
+/// in it.
+fn begin_capture(app: &AppHandle, source: &str, mode: &'static str) -> Result<()> {
     let state = app.state::<AppState>();
     let journal = &state.journal;
     let Ok(_busy) = state.capture_lock.try_lock() else {
@@ -118,7 +121,7 @@ fn begin_capture(app: &AppHandle, source: &str) -> Result<()> {
         return Ok(());
     };
     let seq = state.capture_seq.fetch_add(1, Ordering::Relaxed) + 1;
-    journal.push(format!("#{seq} capture via {source}"));
+    journal.push(format!("#{seq} {mode} capture via {source}"));
 
     // The overlay is reused between captures. Make sure it is hidden before we
     // grab, or we would screenshot our own UI.
@@ -214,7 +217,7 @@ fn begin_capture(app: &AppHandle, source: &str) -> Result<()> {
     // Tell the already-loaded frontend to load the new frame and repaint. When
     // it has painted it calls `overlay_ready`, which shows the window — so it
     // appears fully rendered, never as an empty flash.
-    let _ = window.emit("voidshot:capture", ());
+    let _ = window.emit("voidshot:capture", mode);
     Ok(())
 }
 
@@ -304,6 +307,85 @@ fn instant_capture(app: &AppHandle, source: &str) -> Result<()> {
         format!("Full screen copied · saved to {}", path.display()),
     );
     Ok(())
+}
+
+/// Screen rect of the window the user is looking at, as drawn (without the
+/// invisible resize borders Windows 10/11 counts as part of the window).
+#[cfg(windows)]
+fn foreground_rect() -> Option<(i32, i32, i32, i32)> {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect};
+
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_invalid() {
+            return None;
+        }
+        let mut r = RECT::default();
+        let dwm = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut r as *mut RECT as *mut _,
+            std::mem::size_of::<RECT>() as u32,
+        );
+        if dwm.is_err() {
+            GetWindowRect(hwnd, &mut r).ok()?;
+        }
+        Some((r.left, r.top, r.right, r.bottom))
+    }
+}
+
+#[cfg(not(windows))]
+fn foreground_rect() -> Option<(i32, i32, i32, i32)> {
+    None
+}
+
+/// Active window straight to the clipboard, no overlay (Alt+PrintScreen).
+fn window_capture(app: &AppHandle, source: &str) -> Result<()> {
+    let state = app.state::<AppState>();
+    let Ok(_busy) = state.capture_lock.try_lock() else {
+        state
+            .journal
+            .push(format!("window via {source} ignored, a capture is running"));
+        return Ok(());
+    };
+    // Read the window before grabbing; the grab takes a moment.
+    let (left, top, right, bottom) =
+        foreground_rect().ok_or_else(|| anyhow!("no active window"))?;
+    let (vx, vy, vw, vh) = tauri_virtual_rect(app)?;
+
+    let mut img = capture::capture_desktop()?.pixels;
+    if img.width() != vw || img.height() != vh {
+        img = image::imageops::resize(&img, vw, vh, image::imageops::FilterType::Triangle);
+    }
+
+    // A maximised window hangs a few pixels off its monitor; keep it on canvas.
+    let x0 = (left - vx).clamp(0, vw as i32);
+    let y0 = (top - vy).clamp(0, vh as i32);
+    let x1 = (right - vx).clamp(0, vw as i32);
+    let y1 = (bottom - vy).clamp(0, vh as i32);
+    if x1 - x0 < 1 || y1 - y0 < 1 {
+        return Err(anyhow!("active window is off screen"));
+    }
+    let (w, h) = ((x1 - x0) as u32, (y1 - y0) as u32);
+    let shot = image::imageops::crop_imm(&img, x0 as u32, y0 as u32, w, h).to_image();
+    imageio::copy_image_to_clipboard(&shot)?;
+    state
+        .journal
+        .push(format!("window via {source}: {w}x{h} at {left},{top}"));
+    Ok(())
+}
+
+fn spawn_window(app: AppHandle, source: &'static str) {
+    std::thread::spawn(move || {
+        if let Err(e) = window_capture(&app, source) {
+            eprintln!("[voidshot] window capture failed: {e:#}");
+            app.state::<AppState>()
+                .journal
+                .push(format!("window capture failed: {e:#}"));
+        }
+    });
 }
 
 fn spawn_instant(app: AppHandle, source: &'static str) {
@@ -799,7 +881,7 @@ fn build_tray(app: &AppHandle) -> Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
-            "capture" => spawn_capture(app.clone(), "menu"),
+            "capture" => spawn_capture(app.clone(), "menu", "edit"),
             "settings" => {
                 let _ = open_settings(app.clone());
             }
@@ -818,7 +900,7 @@ fn build_tray(app: &AppHandle) -> Result<()> {
                 ..
             } = event
             {
-                spawn_capture(tray.app_handle().clone(), "tray");
+                spawn_capture(tray.app_handle().clone(), "tray", "edit");
             }
         });
 
@@ -830,9 +912,9 @@ fn build_tray(app: &AppHandle) -> Result<()> {
 }
 
 /// Capture involves blocking screen grabs, so keep it off the UI thread.
-fn spawn_capture(app: AppHandle, source: &'static str) {
+fn spawn_capture(app: AppHandle, source: &'static str, mode: &'static str) {
     std::thread::spawn(move || {
-        if let Err(e) = begin_capture(&app, source) {
+        if let Err(e) = begin_capture(&app, source, mode) {
             eprintln!("[voidshot] capture failed: {e:#}");
             app.state::<AppState>()
                 .journal
@@ -852,7 +934,7 @@ pub fn run() {
                 .with_handler(|app, _shortcut, event| {
                     // Fire on press only; the release event would double-trigger.
                     if event.state() == ShortcutState::Pressed {
-                        spawn_capture(app.clone(), "hotkey");
+                        spawn_capture(app.clone(), "hotkey", "edit");
                     }
                 })
                 .build(),
@@ -949,12 +1031,17 @@ pub fn run() {
                 } else {
                     hook::clear_autostart();
                 }
-                let h1 = handle.clone();
-                let h2 = handle.clone();
-                hook::install(
-                    Box::new(move || spawn_capture(h1.clone(), "hook")),
-                    Box::new(move || spawn_instant(h2.clone(), "hook")),
-                );
+                let h = handle.clone();
+                hook::install(Box::new(move |combo| {
+                    let app = h.clone();
+                    match combo {
+                        hook::Combo::Plain => spawn_capture(app, "hook", "edit"),
+                        hook::Combo::Shift => spawn_capture(app, "hook", "quick"),
+                        hook::Combo::CtrlShift => spawn_capture(app, "hook", "text"),
+                        hook::Combo::Ctrl => spawn_instant(app, "hook"),
+                        hook::Combo::Alt => spawn_window(app, "hook"),
+                    }
+                }));
             }
 
             build_tray(&handle)?;

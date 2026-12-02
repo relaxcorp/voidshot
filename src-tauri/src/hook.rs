@@ -15,8 +15,20 @@
 //! Everything here is Windows-only; the rest of the app is cross-platform, so
 //! non-Windows builds get no-op stubs.
 
+/// Which modifiers were held with PrintScreen. Each one is a capture mode.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum Combo {
+    Plain,
+    Ctrl,
+    Shift,
+    Alt,
+    CtrlShift,
+}
+
 #[cfg(windows)]
 mod win {
+    use super::Combo;
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::OnceLock;
@@ -28,24 +40,24 @@ mod win {
     use windows::Win32::System::Registry::{
         RegDeleteKeyValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, REG_SZ,
     };
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_SNAPSHOT};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_CONTROL, VK_MENU, VK_SHIFT, VK_SNAPSHOT,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, GetMessageW, SetWindowsHookExW, HC_ACTION, KBDLLHOOKSTRUCT, MSG,
         WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
     };
 
-    type Trigger = Box<dyn Fn() + Send + Sync>;
+    type Trigger = Box<dyn Fn(Combo) + Send + Sync>;
 
-    struct Triggers {
-        /// PrintScreen — open the region-select overlay.
-        region: Trigger,
-        /// Ctrl+PrintScreen — grab the whole desktop instantly, no overlay.
-        fullscreen: Trigger,
-    }
-
-    /// Capture actions, set once at install time and read from the hook callback
+    /// Capture action, set once at install time and read from the hook callback
     /// (which runs on the dedicated hook thread).
-    static TRIGGERS: OnceLock<Triggers> = OnceLock::new();
+    static TRIGGER: OnceLock<Trigger> = OnceLock::new();
+
+    fn down(vk: i32) -> bool {
+        // High bit set = key currently down.
+        unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 }
+    }
 
     /// Holding PrintScreen auto-repeats key-downs; only the first one of a press
     /// may start a capture.
@@ -79,14 +91,17 @@ mod win {
                     if repeat {
                         return LRESULT(1);
                     }
-                    if let Some(t) = TRIGGERS.get() {
-                        // High bit set = key currently down.
-                        let ctrl = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
-                        if ctrl {
-                            (t.fullscreen)();
-                        } else {
-                            (t.region)();
-                        }
+                    if let Some(t) = TRIGGER.get() {
+                        let ctrl = down(VK_CONTROL.0 as i32);
+                        let shift = down(VK_SHIFT.0 as i32);
+                        let alt = down(VK_MENU.0 as i32);
+                        t(match (ctrl, shift, alt) {
+                            (true, true, _) => Combo::CtrlShift,
+                            (true, false, _) => Combo::Ctrl,
+                            (false, true, _) => Combo::Shift,
+                            (false, false, true) => Combo::Alt,
+                            _ => Combo::Plain,
+                        });
                     }
                     // Swallow the key: Snipping Tool and everyone else never see
                     // PrintScreen, so we are the only thing it triggers.
@@ -100,8 +115,8 @@ mod win {
     /// Install the low-level keyboard hook on a dedicated thread with its own
     /// message pump (a LL hook only delivers events while the installing thread
     /// pumps messages).
-    pub fn install(region: Trigger, fullscreen: Trigger) {
-        if TRIGGERS.set(Triggers { region, fullscreen }).is_err() {
+    pub fn install(trigger: Trigger) {
+        if TRIGGER.set(trigger).is_err() {
             return; // already installed
         }
         thread::spawn(|| unsafe {
@@ -176,11 +191,7 @@ pub use win::{clear_autostart, free_printscreen_key, install, set_autostart};
 // ---------------------------------------------------------------- non-Windows
 
 #[cfg(not(windows))]
-pub fn install(
-    _region: Box<dyn Fn() + Send + Sync>,
-    _fullscreen: Box<dyn Fn() + Send + Sync>,
-) {
-}
+pub fn install(_trigger: Box<dyn Fn(Combo) + Send + Sync>) {}
 
 #[cfg(not(windows))]
 pub fn free_printscreen_key() {}
