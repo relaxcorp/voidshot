@@ -92,6 +92,7 @@ leak in practice:
 | **Box shape leaking the length** of what was hidden | Configurable padding grows each box beyond its content. |
 | **Clipboard** holding a pre-redaction copy | Only the flattened result is ever put on the clipboard. |
 | **Temp files** with sensitive pixels | The capture never touches disk; the OCR fallback path deletes its input unconditionally. |
+| **Diagnostics** | Tray > Copy diagnostics puts sizes and timings of recent captures on the clipboard: no pixels, no window titles, no file. |
 
 Both the metadata strip and the acropalypse guard have Rust regression tests
 (`npm run test:rust`).
@@ -101,13 +102,15 @@ Both the metadata strip and the acropalypse guard have Rust regression tests
 ## Features
 
 - **Global hotkey** capture (PrintScreen by default on Windows), tray icon, runs in background
-- **Full screen instantly** with `Ctrl`+`PrintScreen` — straight to clipboard and the save folder
+- **One key, five modes** — editor, full screen, quick region, active window, text (see below)
+- **Copy text** from any part of the screen, using the OCR built into Windows (nothing extra to download). It reads the redacted result, so hidden text stays hidden
 - **Multi-monitor** with mixed DPI — monitors are stitched into one virtual desktop
 - **Live editor**: rectangle, ellipse, arrow, line, pen, highlighter, text, numbered steps
 - **Safe Blur** in three styles, with adjustable strength and padding
 - **Pin** a shot as an always-on-top floating window (drag to move, wheel to resize)
 - Magnifier with pixel coordinates for exact edges
-- Undo/redo, PNG or JPEG output, quick-save or dialog
+- Undo/redo, PNG or JPEG output, `Ctrl+S` saves straight to the folder
+- Works over admin windows (Task Manager and friends) when you opt in, see below
 - Optional **start with Windows**, so PrintScreen keeps opening Voidshot after a reboot
 
 ### PrintScreen on Windows 11
@@ -118,16 +121,35 @@ installs a low-level keyboard hook that grabs PrintScreen ahead of the OS and
 switches the Snipping-Tool binding off, so the key opens Voidshot from the first
 launch. Prefer something else? Pick any combination in Settings.
 
+### Over admin windows
+
+Windows does not pass keys pressed in an app running as administrator to a
+normal-rights program, so out of the box PrintScreen does nothing while, say,
+Task Manager is focused (same for ShareX, Greenshot and Snipping Tool). Turn on
+**Work over admin windows** in Settings and Voidshot runs elevated; Windows
+asks for permission on each start, which is why it is off by default. The tray
+icon always works.
+
+### Capture modes
+
+| Keys | What happens |
+|---|---|
+| `PrintScreen` | Select a region, annotate, then copy / save / pin |
+| `Ctrl`+`PrintScreen` | Whole screen to the clipboard and the save folder |
+| `Shift`+`PrintScreen` | Select a region, it is on the clipboard on release |
+| `Alt`+`PrintScreen` | Active window to the clipboard |
+| `Ctrl`+`Shift`+`PrintScreen` | Select a region, its text is on the clipboard |
+
 ### Keyboard
 
 | Key | Action |
 |---|---|
 | `Esc` | Cancel |
 | `Enter` / `Ctrl+C` | Copy |
+| `Ctrl+Shift+C` | Copy the text in the selection |
 | `Ctrl+S` / `Ctrl+Shift+S` | Save / Save as |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / Redo |
 | `V` `B` `R` `E` `A` `L` `P` `H` `T` `N` | Move, redact, rect, ellipse, arrow, line, pen, highlight, text, number |
-| `Ctrl`+`PrintScreen` | Grab the whole screen instantly |
 | `Shift` while dragging | Constrain to square / 45° |
 
 ---
@@ -179,6 +201,8 @@ src-tauri/src/
   capture.rs    screen grab and multi-monitor stitching (never touches disk)
   imageio.rs    encoding, metadata stripping, atomic writes, clipboard
   ocr.rs        Windows.Media.Ocr, with a tesseract fallback elsewhere
+  elevation.rs  opt-in "run as administrator" mode
+  diag.rs       in-memory capture journal
   lib.rs        windows, tray, hotkey, commands
 tests/
   redact.test.mjs   the irreversibility proof
