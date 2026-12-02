@@ -254,11 +254,13 @@ export function buildToolbar(
   }
 
   /**
-   * Park the toolbar INSIDE the selection, near its bottom edge. Anchoring to
-   * the selection (not the desktop) keeps it on the same monitor and always
-   * visible — even for a full-screen selection, and even across a 3-monitor
-   * setup where clamping to the whole virtual desktop used to fling it onto a
-   * neighbouring screen.
+   * Put the toolbar under the selection, like every screenshot tool: the
+   * selection is what you are looking at, the bar must not cover it. No room
+   * below on that monitor: above it. No room above either (a tall or
+   * full-screen selection): inside, along the bottom edge.
+   *
+   * Everything is kept on the monitor the selection is on. Clamping to the
+   * whole virtual desktop flung the bar onto a neighbouring screen.
    */
   function position(): void {
     const sel = editor.selectionRect;
@@ -275,36 +277,50 @@ export function buildToolbar(
       return;
     }
 
-    // Selection is in canvas pixels; the toolbar lives in CSS pixels.
+    // Selection and monitors are in canvas pixels; the toolbar in CSS pixels.
     const stage = document.getElementById("stage") as HTMLCanvasElement;
     const box = stage.getBoundingClientRect();
     const sx = box.width / stage.width;
     const sy = box.height / stage.height;
+    const css = (r: { x: number; y: number; w: number; h: number }) => ({
+      l: box.left + r.x * sx,
+      t: box.top + r.y * sy,
+      r: box.left + (r.x + r.w) * sx,
+      b: box.top + (r.y + r.h) * sy,
+    });
 
-    const selL = box.left + sel.x * sx;
-    const selT = box.top + sel.y * sy;
-    const selW = sel.w * sx;
-    const selH = sel.h * sy;
+    const s = css(sel);
+    let mon = { l: 0, t: 0, r: window.innerWidth, b: window.innerHeight };
+    let best = 0;
+    for (const m of editor.monitorRects) {
+      const c = css(m);
+      const area =
+        Math.max(0, Math.min(c.r, s.r) - Math.max(c.l, s.l)) *
+        Math.max(0, Math.min(c.b, s.b) - Math.max(c.t, s.t));
+      if (area > best) {
+        best = area;
+        mon = c;
+      }
+    }
 
     const tb = root.getBoundingClientRect();
-    const gap = 12;
-    const vpGap = 6;
+    const gap = 10;
+    const edge = 6;
 
-    // Horizontal: centre within the selection, clamped inside it.
-    let x = selL + selW / 2 - tb.width / 2;
-    x = clamp(x, selL + gap, selL + selW - tb.width - gap);
-    x = clamp(x, vpGap, window.innerWidth - tb.width - vpGap);
+    let x = (s.l + s.r) / 2 - tb.width / 2;
+    x = clamp(x, mon.l + edge, mon.r - tb.width - edge);
 
-    // Vertical: sit inside near the bottom when the selection is tall enough;
-    // otherwise tuck it just below/above, still clamped to the viewport.
+    // Above the selection the editor draws the "W × H" readout; stay clear of it.
+    const readout = 30;
     let y: number;
-    if (selH >= tb.height + gap * 2) {
-      y = selT + selH - tb.height - gap;
+    if (s.b + gap + tb.height <= mon.b - edge) {
+      y = s.b + gap;
+    } else if (s.t - readout - tb.height >= mon.t + edge) {
+      y = s.t - readout - tb.height;
     } else {
-      y = selT + selH + gap;
-      if (y + tb.height > window.innerHeight - vpGap) y = selT - tb.height - gap;
+      y = s.b - tb.height - gap;
     }
-    y = clamp(y, vpGap, window.innerHeight - tb.height - vpGap);
+    y = clamp(y, mon.t + edge, mon.b - tb.height - edge);
 
     root.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
   }
