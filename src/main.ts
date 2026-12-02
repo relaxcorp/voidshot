@@ -133,11 +133,12 @@ const FALLBACK_SETTINGS: Settings = {
   format: "png",
   jpeg_quality: 92,
   copy_on_save: true,
-  quick_save: false,
+  quick_save: true,
   redact_style: "blur" as RedactStyle,
   redact_padding: 2,
   show_magnifier: true,
   autostart: true,
+  schema: 1,
 };
 
 /**

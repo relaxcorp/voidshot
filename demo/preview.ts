@@ -116,6 +116,7 @@ async function boot(): Promise<void> {
     redact_padding: 2,
     show_magnifier: true,
     autostart: true,
+    schema: 1,
   };
 
   const canvas = document.getElementById("stage") as HTMLCanvasElement;
