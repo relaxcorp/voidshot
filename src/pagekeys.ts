@@ -23,18 +23,55 @@ const CODE_NAMES: Record<string, string> = {
   ArrowRight: "Right",
 };
 
-/** Key name from the physical key, so the keyboard layout does not matter. */
-export function keyName(code: string): string | null {
+const KEYCODE_NAMES: Record<number, string> = {
+  44: "PrintScreen",
+  19: "Pause",
+  145: "ScrollLock",
+  45: "Insert",
+  46: "Delete",
+  36: "Home",
+  35: "End",
+  33: "PageUp",
+  34: "PageDown",
+  32: "Space",
+  192: "Backquote",
+  38: "Up",
+  40: "Down",
+  37: "Left",
+  39: "Right",
+  27: "Escape",
+  8: "Backspace",
+};
+
+/**
+ * Key name from the physical key, so the keyboard layout does not matter.
+ * Input without a scan code (on-screen keyboards, remote desktop, macro
+ * tools) arrives with an empty `code`; the Windows virtual-key code still
+ * names the key then, and for letters it is layout-independent too.
+ */
+export function keyName(e: KeyboardEvent): string | null {
+  const code = e.code;
   if (/^Key[A-Z]$/.test(code)) return code.slice(3);
   if (/^Digit\d$/.test(code)) return code.slice(5);
   if (/^F([1-9]|1\d|2[0-4])$/.test(code)) return code;
-  return CODE_NAMES[code] ?? null;
+  if (code === "Escape" || code === "Backspace") return code;
+  if (CODE_NAMES[code]) return CODE_NAMES[code];
+  if (code && code !== "Unidentified") return null;
+  const k = e.keyCode;
+  if (k >= 65 && k <= 90) return String.fromCharCode(k);
+  if (k >= 48 && k <= 57) return String.fromCharCode(k);
+  if (k >= 112 && k <= 135) return `F${k - 111}`;
+  return KEYCODE_NAMES[k] ?? null;
 }
 
 const MODIFIER_CODES = /^(Control|Shift|Alt|Meta|OS)(Left|Right)?$/;
 
 export function isModifier(e: KeyboardEvent): boolean {
-  return MODIFIER_CODES.test(e.code) || ["Control", "Shift", "Alt", "Meta"].includes(e.key);
+  return (
+    MODIFIER_CODES.test(e.code) ||
+    ["Control", "Shift", "Alt", "Meta"].includes(e.key) ||
+    [16, 17, 18, 91, 92].includes(e.keyCode)
+  );
 }
 
 export function chordOf(e: KeyboardEvent, key: string): string {
@@ -52,7 +89,7 @@ export function chordOf(e: KeyboardEvent, key: string): string {
  * system), so that one key is read on release and every other on press.
  */
 export function readsOn(e: KeyboardEvent): boolean {
-  return e.code === "PrintScreen" ? e.type === "keyup" : e.type === "keydown";
+  return keyName(e) === "PrintScreen" ? e.type === "keyup" : e.type === "keydown";
 }
 
 /** Fire the capture mode bound to this key press, if any. */
@@ -60,7 +97,7 @@ export function listenForModeKeys(getKeys: () => ModeKeys | null, paused: () => 
   const onKey = (e: KeyboardEvent) => {
     if (paused() || e.repeat || !readsOn(e) || isModifier(e)) return;
     const keys = getKeys();
-    const name = keyName(e.code);
+    const name = keyName(e);
     if (!keys || !name) return;
     const chord = chordOf(e, name);
     const mode = (Object.keys(keys) as (keyof ModeKeys)[]).find((m) => keys[m] === chord);

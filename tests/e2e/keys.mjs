@@ -97,6 +97,7 @@ await record("instant", "Ctrl+Alt+K", "Ctrl+Alt+K assigned to full screen", "Ctr
 await record("quick", "A", "Bare A refused", "Shift + PrtSc", "Shift+PrintScreen");
 await record("quick", "Ctrl+Alt+K", "Ctrl+Alt+K refused (taken)", "Shift + PrtSc", "Shift+PrintScreen");
 await record("edit", "Ctrl+Alt+PrintScreen", "Ctrl+Alt+PrintScreen assigned to editor", "Ctrl + Alt + PrtSc", "Ctrl+Alt+PrintScreen");
+await record("quick", "~F8", "F8 without a scan code still recorded", "F8", "F8");
 await sp.screenshot({ path: `${OUT}/settings-final.png` });
 
 // 2. Mode keys pressed while the settings window is in front (the page's job).
@@ -107,6 +108,7 @@ async function fromSettings(chord, name, expect) {
 }
 await fromSettings("F9", "F9 starts a text capture from the settings window", /text/i);
 await fromSettings("Ctrl+Alt+PrintScreen", "Ctrl+Alt+PrintScreen starts the editor from the settings window", /select a region/i);
+await fromSettings("~F8", "F8 without a scan code starts a quick capture", /copy a region/i);
 await fromSettings("PrintScreen", "plain PrintScreen no longer bound", /^$/);
 await fromSettings("Ctrl+Shift+PrintScreen", "old Ctrl+Shift+PrintScreen no longer captures", /^$/);
 

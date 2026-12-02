@@ -215,9 +215,10 @@ function nextChord(): Promise<string | null> {
       e.stopImmediatePropagation();
       if (e.repeat || isModifier(e) || !readsOn(e)) return;
       const bare = !(e.ctrlKey || e.shiftKey || e.altKey || e.metaKey);
-      if (bare && e.code === "Escape") return done(null);
-      if (bare && e.code === "Backspace") return done("");
-      done(chordOf(e, keyName(e.code) ?? e.code));
+      const name = keyName(e);
+      if (bare && name === "Escape") return done(null);
+      if (bare && name === "Backspace") return done("");
+      done(chordOf(e, name ?? (e.code || e.key || "?")));
     };
     const cancel = () => done(null);
     const done = (result: string | null) => {
