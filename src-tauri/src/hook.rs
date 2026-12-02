@@ -23,7 +23,7 @@ mod win {
     use std::sync::mpsc::{self, Sender};
     use std::sync::{Mutex, OnceLock, RwLock};
     use std::thread;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     use windows::core::w;
     use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
@@ -32,7 +32,7 @@ mod win {
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-        VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+        VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, GetMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, HC_ACTION,
@@ -89,25 +89,13 @@ mod win {
         }
     }
 
-    /// While the settings window waits for a new shortcut, the next key press
-    /// goes there instead of starting a capture.
-    static RECORDING: AtomicBool = AtomicBool::new(false);
-    static RECORDER: Mutex<Option<Sender<Option<Chord>>>> = Mutex::new(None);
+    /// While the settings window records a new shortcut the hook stands
+    /// aside, so the page gets every key (a stuck page cannot leave it off:
+    /// the pause runs out on its own).
+    static PAUSED_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
 
-    /// Wait for the user to press a combination. Outer `None` = nothing came
-    /// in time, inner `None` = Esc.
-    pub fn record(timeout: Duration) -> Option<Option<Chord>> {
-        let (tx, rx) = mpsc::channel();
-        if let Ok(mut r) = RECORDER.lock() {
-            *r = Some(tx);
-        }
-        RECORDING.store(true, Ordering::SeqCst);
-        let got = rx.recv_timeout(timeout).ok();
-        RECORDING.store(false, Ordering::SeqCst);
-        if let Ok(mut r) = RECORDER.lock() {
-            *r = None;
-        }
-        got
+    pub fn pause(on: bool) {
+        PAUSED_UNTIL_MS.store(if on { now_ms() + 30_000 } else { 0 }, Ordering::Relaxed);
     }
 
     static INSTALLED: AtomicBool = AtomicBool::new(false);
@@ -147,10 +135,6 @@ mod win {
             alt: down(VK_MENU),
             win: down(VK_LWIN) || down(VK_RWIN),
         }
-    }
-
-    fn is_modifier(vk: u32) -> bool {
-        matches!(vk, 0x10..=0x12 | 0xA0..=0xA5 | 0x5B | 0x5C)
     }
 
     /// We ate the key between Alt/Win going down and up, so on release Windows
@@ -212,24 +196,8 @@ mod win {
                 return LRESULT(1);
             }
 
-            if key_down && RECORDING.load(Ordering::SeqCst) && !is_modifier(vk) {
-                let chord = held_chord(vk);
-                let plain = !(chord.ctrl || chord.shift || chord.alt || chord.win);
-                let result = if plain && vk == VK_ESCAPE.0 as u32 {
-                    None
-                } else {
-                    Some(chord)
-                };
-                if let Ok(mut r) = RECORDER.lock() {
-                    if let Some(tx) = r.take() {
-                        let _ = tx.send(result);
-                    }
-                }
-                RECORDING.store(false, Ordering::SeqCst);
-                HELD.store(vk, Ordering::Relaxed);
-                LAST_DOWN_MS.store(now_ms(), Ordering::Relaxed);
-                mask_modifier_tap(&chord);
-                return LRESULT(1);
+            if key_down && is_bound(vk) && now_ms() < PAUSED_UNTIL_MS.load(Ordering::Relaxed) {
+                return CallNextHookEx(None, code, wparam, lparam);
             }
 
             if key_down && is_bound(vk) {
@@ -351,7 +319,7 @@ mod win {
 
 #[cfg(windows)]
 pub use win::{
-    clear_autostart, free_printscreen_key, install, record, set_autostart, set_bindings, stats,
+    clear_autostart, free_printscreen_key, install, pause, set_autostart, set_bindings, stats,
 };
 
 // ---------------------------------------------------------------- non-Windows
@@ -364,9 +332,7 @@ pub fn install(_trigger: Box<dyn Fn(crate::keys::Mode) + Send + Sync>) {}
 pub fn set_bindings(_list: Vec<(crate::keys::Chord, crate::keys::Mode)>) {}
 
 #[cfg(not(windows))]
-pub fn record(_timeout: std::time::Duration) -> Option<Option<crate::keys::Chord>> {
-    None
-}
+pub fn pause(_on: bool) {}
 
 #[cfg(not(windows))]
 pub fn stats() -> String {

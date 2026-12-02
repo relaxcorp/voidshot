@@ -861,44 +861,38 @@ fn set_settings(
     Ok(())
 }
 
-/// Settings window: wait for the next key combination and return it as text.
-/// `None` means the user pressed Esc or walked away.
+/// The settings page records a new shortcut from its own key events; the
+/// keyboard hook has to stand aside meanwhile or it would eat the keys.
 #[tauri::command]
-async fn record_keys(app: AppHandle) -> Result<Option<String>, String> {
-    if !cfg!(windows) {
-        return Err(tr(
-            &app,
-            "Capture modes are Windows-only",
-            "Режимы захвата есть только в Windows",
-        ));
-    }
-    let chord =
-        tauri::async_runtime::spawn_blocking(|| hook::record(std::time::Duration::from_secs(15)))
-            .await
-            .map_err(|e| e.to_string())?;
-    let journal = &app.state::<AppState>().journal;
-    let chord = match chord {
-        None => {
-            journal.push(format!(
-                "shortcut: nothing pressed in 15 s; {}",
-                hook::stats()
-            ));
-            return Ok(None);
-        }
-        Some(None) => {
-            journal.push("shortcut: Esc");
-            return Ok(None);
-        }
-        Some(Some(c)) => c,
-    };
-    journal.push(format!("shortcut: got {chord}"));
-    let bare = !(chord.ctrl || chord.shift || chord.alt || chord.win);
-    if bare && chord.vk == 0x08 {
-        return Ok(Some(String::new())); // Backspace: mode off
-    }
+fn pause_hotkeys(paused: bool) {
+    hook::pause(paused);
+}
+
+/// "control+shift+printscreen" -> "Ctrl+Shift+PrintScreen", or why it can't be a shortcut.
+#[tauri::command]
+fn normalize_keys(app: AppHandle, keys: String) -> Result<String, String> {
     let russian = settings::russian(&app.state::<AppState>().settings());
-    chord.check().map_err(|e| e.message(russian))?;
-    Ok(Some(chord.to_string()))
+    keys::Chord::parse(&keys)
+        .map(|c| c.to_string())
+        .map_err(|e| e.message(russian))
+}
+
+/// A shortcut pressed while one of our own windows has focus. Windows does
+/// not hand those keys to the keyboard hook (a WebView2 window in front
+/// swallows them), so the page catches them and asks for the capture here.
+#[tauri::command]
+fn trigger_mode(app: AppHandle, mode: String) {
+    app.state::<AppState>()
+        .journal
+        .push(format!("{mode} shortcut from an app window"));
+    match mode.as_str() {
+        "edit" => spawn_capture(app, "page", "edit"),
+        "quick" => spawn_capture(app, "page", "quick"),
+        "text" => spawn_capture(app, "page", "text"),
+        "instant" => spawn_instant(app, "page"),
+        "window" => spawn_window(app, "page"),
+        _ => {}
+    }
 }
 
 fn rebind_hotkey(app: &AppHandle, old: &str, new: &str) -> Result<()> {
@@ -1100,7 +1094,9 @@ pub fn run() {
             get_settings,
             ui_language,
             set_settings,
-            record_keys,
+            pause_hotkeys,
+            normalize_keys,
+            trigger_mode,
             open_settings,
             reveal_path,
         ])
