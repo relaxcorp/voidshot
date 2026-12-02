@@ -1,0 +1,22 @@
+[package]
+name = "ocr-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Runs the app's OCR code on fixed images and scores it, on a Windows CI
+# runner (see .github/workflows/ocr.yml). Not part of the app build.
+
+[dependencies]
+anyhow = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+  "Media_Ocr",
+  "Graphics_Imaging",
+  "Storage_Streams",
+  "Foundation",
+  "Foundation_Collections",
+  "Globalization",
+] }

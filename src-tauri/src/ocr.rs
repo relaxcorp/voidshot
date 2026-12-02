@@ -12,15 +12,20 @@ use image::RgbaImage;
 /// OCR accuracy falls off a cliff on small text, so upscale anything tiny.
 /// Nearest-neighbour on purpose: it keeps glyph edges crisp instead of smearing
 /// them, which the recognizer prefers.
-fn prepare(img: &RgbaImage) -> RgbaImage {
+fn prepare(img: &RgbaImage, min_factor: u32) -> RgbaImage {
     let (w, h) = (img.width(), img.height());
-    let factor = if w < 200 || h < 60 {
+    let auto = if w < 200 || h < 60 {
         4
     } else if w < 600 || h < 200 {
         2
     } else {
         1
     };
+    let mut factor = auto.max(min_factor);
+    // The engine's hard limit is 10000 px per side.
+    while factor > 1 && (w * factor > 10000 || h * factor > 10000) {
+        factor -= 1;
+    }
     if factor == 1 {
         return img.clone();
     }
@@ -32,14 +37,33 @@ fn prepare(img: &RgbaImage) -> RgbaImage {
     )
 }
 
+/// Upscale applied to every selection before recognition.
+#[cfg_attr(not(windows), allow(dead_code))]
+const MIN_FACTOR: u32 = 1;
+
 #[cfg(windows)]
 pub fn recognize(img: &RgbaImage) -> Result<String> {
+    recognize_with(img, MIN_FACTOR, None, true)
+}
+
+/// `primary` is a BCP-47 tag; `None` means the user's Windows languages.
+/// With `latin_pass`, a non-English primary pass gets English words fixed up
+/// from a second, English pass (see textmerge).
+#[cfg(windows)]
+pub fn recognize_with(
+    img: &RgbaImage,
+    min_factor: u32,
+    primary: Option<&str>,
+    latin_pass: bool,
+) -> Result<String> {
     use anyhow::anyhow;
+    use windows::core::HSTRING;
+    use windows::Globalization::Language;
     use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
     use windows::Media::Ocr::OcrEngine;
     use windows::Storage::Streams::DataWriter;
 
-    let img = prepare(img);
+    let img = prepare(img, min_factor);
     let (w, h) = (img.width(), img.height());
 
     // Windows.Media.Ocr refuses images outside this range.
@@ -71,32 +95,76 @@ pub fn recognize(img: &RgbaImage) -> Result<String> {
         SoftwareBitmap::CreateCopyFromBuffer(&buffer, BitmapPixelFormat::Bgra8, w as i32, h as i32)
             .map_err(|e| anyhow!("SoftwareBitmap: {e}"))?;
 
-    let engine = OcrEngine::TryCreateFromUserProfileLanguages()
-        .map_err(|e| anyhow!("no OCR language installed: {e}"))?;
+    let engine = match primary {
+        Some(tag) => {
+            let lang = Language::CreateLanguage(&HSTRING::from(tag))
+                .map_err(|e| anyhow!("language {tag}: {e}"))?;
+            OcrEngine::TryCreateFromLanguage(&lang)
+                .map_err(|e| anyhow!("no OCR pack for {tag}: {e}"))?
+        }
+        None => OcrEngine::TryCreateFromUserProfileLanguages()
+            .map_err(|e| anyhow!("no OCR language installed: {e}"))?,
+    };
+    let first = read_lines(&engine, &bitmap)?;
+
+    let primary_tag = engine
+        .RecognizerLanguage()
+        .and_then(|l| l.LanguageTag())
+        .map(|t| t.to_string())
+        .unwrap_or_default();
+    let mut second = None;
+    if latin_pass && !primary_tag.starts_with("en") {
+        // Missing English pack: just use the single pass.
+        if let Ok(en) = Language::CreateLanguage(&HSTRING::from("en-US")) {
+            if OcrEngine::IsLanguageSupported(&en).unwrap_or(false) {
+                if let Ok(eng) = OcrEngine::TryCreateFromLanguage(&en) {
+                    second = read_lines(&eng, &bitmap).ok();
+                }
+            }
+        }
+    }
+
+    Ok(crate::textmerge::merge(&first, second.as_ref()))
+}
+
+#[cfg(windows)]
+fn read_lines(
+    engine: &windows::Media::Ocr::OcrEngine,
+    bitmap: &windows::Graphics::Imaging::SoftwareBitmap,
+) -> Result<crate::textmerge::Lines> {
+    use anyhow::anyhow;
+    use crate::textmerge::Word;
 
     // `join()` blocks until the async operation completes (this used to be
     // `get()` in windows-rs before 0.6x).
     let result = engine
-        .RecognizeAsync(&bitmap)
+        .RecognizeAsync(bitmap)
         .map_err(|e| anyhow!("recognize: {e}"))?
         .join()
         .map_err(|e| anyhow!("recognize await: {e}"))?;
 
-    // OcrResult::Text glues every line together with spaces; rebuild it line
-    // by line so pasted text keeps its shape.
     let lines = result.Lines().map_err(|e| anyhow!("read lines: {e}"))?;
-    let count = lines.Size().map_err(|e| anyhow!("read lines: {e}"))?;
-    let mut text = String::new();
-    for i in 0..count {
-        let line = lines.GetAt(i).map_err(|e| anyhow!("read line: {e}"))?;
-        let t = line.Text().map_err(|e| anyhow!("read line: {e}"))?;
-        if !text.is_empty() {
-            text.push('\n');
+    let mut out = Vec::new();
+    for i in 0..lines.Size().map_err(|e| anyhow!("read lines: {e}"))? {
+        let words = lines
+            .GetAt(i)
+            .and_then(|l| l.Words())
+            .map_err(|e| anyhow!("read line: {e}"))?;
+        let mut line = Vec::new();
+        for k in 0..words.Size().map_err(|e| anyhow!("read words: {e}"))? {
+            let word = words.GetAt(k).map_err(|e| anyhow!("read word: {e}"))?;
+            let r = word.BoundingRect().map_err(|e| anyhow!("word box: {e}"))?;
+            line.push(Word {
+                text: word.Text().map_err(|e| anyhow!("word text: {e}"))?.to_string(),
+                x: r.X,
+                y: r.Y,
+                w: r.Width,
+                h: r.Height,
+            });
         }
-        text.push_str(&t.to_string());
+        out.push(line);
     }
-
-    Ok(text)
+    Ok(out)
 }
 
 #[cfg(not(windows))]
@@ -104,7 +172,7 @@ pub fn recognize(img: &RgbaImage) -> Result<String> {
     use anyhow::{anyhow, Context};
     use std::process::Command;
 
-    let img = prepare(img);
+    let img = prepare(img, 1);
     let png = crate::imageio::encode_png(&img)?;
 
     let dir = std::env::temp_dir();

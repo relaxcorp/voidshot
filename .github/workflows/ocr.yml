@@ -1,0 +1,34 @@
+name: ocr
+
+# Scores text recognition on tests/ocr/*.png with the Russian and English
+# Windows OCR packs, the way a Russian-language Windows reads mixed text.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - src-tauri/src/ocr.rs
+      - src-tauri/src/textmerge.rs
+      - tools/ocr-probe/**
+      - tests/ocr/**
+      - .github/workflows/ocr.yml
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install OCR language packs
+        shell: pwsh
+        run: |
+          foreach ($tag in "ru-RU", "en-US") {
+            $cap = Get-WindowsCapability -Online | Where-Object Name -like "Language.OCR~~~$tag~*"
+            if ($cap.State -ne "Installed") { Add-WindowsCapability -Online -Name $cap.Name | Out-Null }
+          }
+          Get-WindowsCapability -Online | Where-Object Name -like "Language.OCR*" | Where-Object State -eq Installed | Select-Object Name
+
+      - name: Run probe
+        run: cargo run --release --manifest-path tools/ocr-probe/Cargo.toml -- tests/ocr

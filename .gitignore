@@ -14,3 +14,4 @@ src-tauri/icons/ios/
 
 # local scratch (render scripts, screenshots)
 /_*
+/tools/ocr-probe/target/
