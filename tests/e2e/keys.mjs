@@ -55,7 +55,12 @@ async function capture(chord, name, expect) {
   await sleep(1000);
 }
 
-// 1. Fresh app: does an unbound key reach the hook at all?
+// 0. PrintScreen right after start-up, while the app is still settling. The
+// first run of this test lost the keyboard hook exactly here.
+await capture("PrintScreen", "PrintScreen right after start-up", /select a region/i);
+await sleep(3500);
+
+// 1. Does an unbound key still reach the hook?
 let k0 = await keydowns();
 press("K");
 await sleep(600);
