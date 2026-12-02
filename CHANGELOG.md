@@ -11,6 +11,9 @@
 - Fixed: holding PrintScreen started several captures
 - Ctrl+S saves straight to the folder; Ctrl+Shift+S still asks where
 - Tray > Copy diagnostics: sizes and timings of recent captures, for bug reports
+- Copy text reads mixed Russian/English correctly (two OCR passes merged word by word)
+- Settings redesigned: capture modes up front, plain rows, changes save instantly
+- Russian interface; follows the Windows language by default, switchable in Settings
 
 ## 0.1.0
 

@@ -17,21 +17,21 @@
           <span class="s-cap s-cap-prt" data-k="prt"><i>Prt</i><i>Sc</i></span>
         </div>
         <ul class="s-modes">
-          <li data-keys="prt"><b>PrtSc</b><span>Region, then edit</span></li>
-          <li data-keys="ctrl prt"><b>Ctrl + PrtSc</b><span>Whole screen, saved and copied</span></li>
-          <li data-keys="shift prt"><b>Shift + PrtSc</b><span>Region, copied on release</span></li>
-          <li data-keys="alt prt"><b>Alt + PrtSc</b><span>Active window, copied</span></li>
-          <li data-keys="ctrl shift prt"><b>Ctrl + Shift + PrtSc</b><span>Text in a region, copied</span></li>
+          <li data-keys="prt"><b>PrtSc</b><span data-i18n>Region, then edit</span></li>
+          <li data-keys="ctrl prt"><b>Ctrl + PrtSc</b><span data-i18n>Whole screen, saved and copied</span></li>
+          <li data-keys="shift prt"><b>Shift + PrtSc</b><span data-i18n>Region, copied on release</span></li>
+          <li data-keys="alt prt"><b>Alt + PrtSc</b><span data-i18n>Active window, copied</span></li>
+          <li data-keys="ctrl shift prt"><b>Ctrl + Shift + PrtSc</b><span data-i18n>Text in a region, copied</span></li>
         </ul>
       </section>
 
-      <h2 class="s-h">Saving</h2>
+      <h2 class="s-h" data-i18n>Saving</h2>
       <div class="s-row">
-        <label for="save_dir">Folder<small>Empty means Pictures\Voidshot</small></label>
-        <input id="save_dir" class="s-in" type="text" placeholder="Pictures\Voidshot" spellcheck="false" />
+        <label for="save_dir"><span data-i18n>Folder</span><small data-i18n>Empty means Pictures\Voidshot</small></label>
+        <input id="save_dir" class="s-in" type="text" placeholder="Pictures\Voidshot" data-i18n-ph="Pictures\Voidshot" spellcheck="false" />
       </div>
       <div class="s-row">
-        <label for="format">Format</label>
+        <label for="format" data-i18n>Format</label>
         <div class="s-seg" id="format_seg">
           <button type="button" data-v="png">PNG</button>
           <button type="button" data-v="jpg">JPEG</button>
@@ -42,28 +42,28 @@
         </select>
       </div>
       <div class="s-row" id="quality_field">
-        <label for="jpeg_quality">JPEG quality</label>
+        <label for="jpeg_quality" data-i18n>JPEG quality</label>
         <div class="s-range">
           <input id="jpeg_quality" type="range" min="40" max="100" step="1" />
           <output id="quality_val">92</output>
         </div>
       </div>
       <label class="s-row s-tog">
-        <span>Ctrl+S skips the dialog<small>Ctrl+Shift+S still asks where</small></span>
+        <span><span data-i18n>Ctrl+S skips the dialog</span><small data-i18n>Ctrl+Shift+S still asks where</small></span>
         <input id="quick_save" type="checkbox" /><i></i>
       </label>
       <label class="s-row s-tog">
-        <span>Copy when saving</span>
+        <span data-i18n>Copy when saving</span>
         <input id="copy_on_save" type="checkbox" /><i></i>
       </label>
 
-      <h2 class="s-h">Redaction</h2>
+      <h2 class="s-h" data-i18n>Redaction</h2>
       <div class="s-row">
-        <label for="redact_style">Style<small>All three throw the pixels away</small></label>
+        <label for="redact_style"><span data-i18n>Style</span><small data-i18n>All three throw the pixels away</small></label>
         <div class="s-seg" id="redact_seg">
-          <button type="button" data-v="blur">Blur</button>
-          <button type="button" data-v="mosaic">Mosaic</button>
-          <button type="button" data-v="solid">Solid</button>
+          <button type="button" data-v="blur" data-i18n>Blur</button>
+          <button type="button" data-v="mosaic" data-i18n>Mosaic</button>
+          <button type="button" data-v="solid" data-i18n>Solid</button>
         </div>
         <select id="redact_style" hidden>
           <option value="blur">Blur</option>
@@ -72,26 +72,39 @@
         </select>
       </div>
       <div class="s-row">
-        <label for="redact_padding">Box padding<small>Hides how long the hidden text was</small></label>
+        <label for="redact_padding"><span data-i18n>Box padding</span><small data-i18n>Hides how long the hidden text was</small></label>
         <input id="redact_padding" class="s-in s-num" type="number" min="0" max="40" step="1" />
       </div>
 
-      <h2 class="s-h">System</h2>
+      <h2 class="s-h" data-i18n>System</h2>
+      <div class="s-row">
+        <label for="language" data-i18n>Language</label>
+        <div class="s-seg" id="language_seg">
+          <button type="button" data-v="auto" data-i18n>Auto</button>
+          <button type="button" data-v="en">English</button>
+          <button type="button" data-v="ru">Русский</button>
+        </div>
+        <select id="language" hidden>
+          <option value="auto">Auto</option>
+          <option value="en">English</option>
+          <option value="ru">Русский</option>
+        </select>
+      </div>
       <label class="s-row s-tog">
-        <span>Start with Windows</span>
+        <span data-i18n>Start with Windows</span>
         <input id="autostart" type="checkbox" /><i></i>
       </label>
       <label class="s-row s-tog">
-        <span>Work over admin windows<small>Runs as administrator so PrtSc works over Task Manager and the like. Windows asks on every start</small></span>
+        <span><span data-i18n>Work over admin windows</span><small data-i18n>Runs as administrator so PrtSc works over Task Manager and the like. Windows asks on every start</small></span>
         <input id="run_as_admin" type="checkbox" /><i></i>
       </label>
       <label class="s-row s-tog">
-        <span>Magnifier while selecting</span>
+        <span data-i18n>Magnifier while selecting</span>
         <input id="show_magnifier" type="checkbox" /><i></i>
       </label>
       <div class="s-row">
-        <label for="hotkey">Extra shortcut<small>Optional, on top of PrtSc. Click and press keys</small></label>
-        <input id="hotkey" class="s-in s-key" type="text" readonly placeholder="None" />
+        <label for="hotkey"><span data-i18n>Extra shortcut</span><small data-i18n>Optional, on top of PrtSc. Click and press keys</small></label>
+        <input id="hotkey" class="s-in s-key" type="text" readonly placeholder="None" data-i18n-ph="None" />
       </div>
 
       <footer class="s-foot"><span id="saved" class="s-saved"></span></footer>

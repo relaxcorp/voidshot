@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { Editor, type EditorAction } from "./editor";
 import type { CaptureMode, DesktopGeometry, RedactStyle, Settings, ToolId } from "./types";
 import { buildToolbar, type ToolbarHandle } from "./toolbar";
+import { loadLanguage, t } from "./i18n";
 
 const COLORS = ["#ff3b30", "#ff9f0a", "#ffe14d", "#32d74b", "#4da3ff", "#bf5af2", "#ffffff", "#101418"];
 
@@ -47,14 +48,14 @@ async function handleAction(action: EditorAction, result: HTMLCanvasElement | nu
   const image = canvasToBase64(result);
 
   if (action === "ocr") {
-    setStatus("Reading text…");
+    setStatus(t("Reading text…"));
     try {
       const text = await invoke<string>("ocr_region", { image });
       await invoke("copy_text", { text });
-      setStatus(`Text copied (${text.length} chars)`);
+      setStatus(t("Text copied ({n} chars)", { n: text.length }));
       window.setTimeout(() => void closeOverlay(), 900);
     } catch (e) {
-      setStatus(`OCR failed: ${e}`, "error");
+      setStatus(t("Could not read text: {e}", { e: String(e) }), "error");
     }
     return;
   }
@@ -67,7 +68,7 @@ async function handleAction(action: EditorAction, result: HTMLCanvasElement | nu
     captureSeq++;
     setStatus(res.message);
   } catch (e) {
-    setStatus(`Failed: ${e}`, "error");
+    setStatus(t("Failed: {e}", { e: String(e) }), "error");
   }
 }
 
@@ -148,6 +149,7 @@ const FALLBACK_SETTINGS: Settings = {
   show_magnifier: true,
   autostart: true,
   run_as_admin: false,
+  language: "auto",
   schema: 1,
 };
 
@@ -266,6 +268,7 @@ async function startCapture(mode: CaptureMode = "edit"): Promise<void> {
     invoke<Settings>("get_settings").catch(() => FALLBACK_SETTINGS),
     invoke<DesktopGeometry>("frame_info"),
     loadFrame(),
+    loadLanguage(),
   ]);
   // A newer PrintScreen arrived while this one was loading; let it win, or two
   // editors would end up bound to the same canvas.
@@ -274,7 +277,7 @@ async function startCapture(mode: CaptureMode = "edit"): Promise<void> {
   const pixels = new Uint8ClampedArray(frame.bytes);
   const expected = geometry.pixel_width * geometry.pixel_height * 4;
   if (pixels.byteLength < expected) {
-    setStatus("Capture failed — frame is incomplete", "error");
+    setStatus(t("Capture failed — frame is incomplete"), "error");
     await closeOverlay();
     return;
   }
@@ -317,7 +320,7 @@ async function startCapture(mode: CaptureMode = "edit"): Promise<void> {
   editor.renderNow();
   void invoke("overlay_ready");
   openedAt = performance.now();
-  setStatus(PROMPTS[mode]);
+  setStatus(t(PROMPTS[mode]));
   watchFit(seq, geometry, frame, refits);
 }
 
@@ -350,7 +353,7 @@ void appWindow.onFocusChanged(({ payload: focused }) => {
 void listen<string>("voidshot:capture", (e) => {
   const mode: CaptureMode = e.payload === "quick" || e.payload === "text" ? e.payload : "edit";
   void startCapture(mode).catch((e) => {
-    setStatus(`Startup failed: ${e}`, "error");
+    setStatus(t("Startup failed: {e}", { e: String(e) }), "error");
     window.setTimeout(() => void closeOverlay(), 2500);
   });
 });

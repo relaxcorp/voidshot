@@ -24,6 +24,16 @@ use tauri::{
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 const OVERLAY_LABEL: &str = "overlay";
+const TRAY_ID: &str = "voidshot-tray";
+
+/// Pick the English or Russian text for anything the backend shows itself.
+fn tr(app: &AppHandle, en: &str, ru: &str) -> String {
+    if settings::russian(&app.state::<AppState>().settings()) {
+        ru.into()
+    } else {
+        en.into()
+    }
+}
 
 /// Live capture frame plus everything the pin windows are holding.
 #[derive(Default)]
@@ -477,7 +487,7 @@ async fn finish_capture(
             Ok(FinishResult {
                 saved_path: None,
                 copied: true,
-                message: "Copied to clipboard".into(),
+                message: tr(&app, "Copied to clipboard", "Скопировано в буфер"),
             })
         }
         "pin" => {
@@ -487,7 +497,7 @@ async fn finish_capture(
             Ok(FinishResult {
                 saved_path: None,
                 copied: false,
-                message: "Pinned".into(),
+                message: tr(&app, "Pinned", "Закреплено"),
             })
         }
         "save" | "save_as" => {
@@ -516,8 +526,8 @@ async fn finish_capture(
                     .file()
                     .set_file_name(&name)
                     .set_directory(&dir)
-                    .add_filter("PNG image", &["png"])
-                    .add_filter("JPEG image", &["jpg", "jpeg"])
+                    .add_filter(tr(&app, "PNG image", "Изображение PNG"), &["png"])
+                    .add_filter(tr(&app, "JPEG image", "Изображение JPEG"), &["jpg", "jpeg"])
                     .blocking_save_file();
                 match picked.and_then(|p| p.into_path().ok()) {
                     Some(p) => p,
@@ -525,7 +535,7 @@ async fn finish_capture(
                         return Ok(FinishResult {
                             saved_path: None,
                             copied: false,
-                            message: "Save cancelled".into(),
+                            message: tr(&app, "Save cancelled", "Сохранение отменено"),
                         })
                     }
                 }
@@ -544,7 +554,11 @@ async fn finish_capture(
             Ok(FinishResult {
                 saved_path: Some(path.to_string_lossy().to_string()),
                 copied,
-                message: format!("Saved to {}", path.display()),
+                message: format!(
+                    "{} {}",
+                    tr(&app, "Saved to", "Сохранено в"),
+                    path.display()
+                ),
             })
         }
         other => Err(format!("unknown action: {other}")),
@@ -654,11 +668,11 @@ fn copy_diagnostics(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn ocr_region(image: String) -> Result<String, String> {
+async fn ocr_region(app: AppHandle, image: String) -> Result<String, String> {
     let img = decode_b64_png(&image).map_err(|e| e.to_string())?;
     let text = ocr::recognize(&img).map_err(|e| e.to_string())?;
     if text.trim().is_empty() {
-        return Err("no text recognized".into());
+        return Err(tr(&app, "no text found", "текст не найден"));
     }
     Ok(text)
 }
@@ -745,6 +759,16 @@ fn get_settings(state: tauri::State<'_, AppState>) -> Settings {
     state.settings().clone()
 }
 
+/// "en" or "ru", with "auto" already resolved against Windows.
+#[tauri::command]
+fn ui_language(state: tauri::State<'_, AppState>) -> &'static str {
+    if settings::russian(&state.settings()) {
+        "ru"
+    } else {
+        "en"
+    }
+}
+
 #[tauri::command]
 fn set_settings(
     app: AppHandle,
@@ -762,7 +786,11 @@ fn set_settings(
         // Ask Windows first: if the user says no there is nothing to restart
         // into, so the option must not stay on and prompt again next start.
         if !elevation::relaunch_elevated() {
-            return Err("Administrator rights were not granted".into());
+            return Err(tr(
+                &app,
+                "Administrator rights were not granted",
+                "Права администратора не выданы",
+            ));
         }
     }
 
@@ -780,8 +808,15 @@ fn set_settings(
         }
     }
 
+    let language_changed = state.settings().language != new.language;
     *state.settings() = new.clone();
     settings::save(&app, &new).map_err(|e| e.to_string())?;
+
+    if language_changed {
+        if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY_ID), tray_menu(&app)) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
 
     if wants_elevation {
         // The elevated copy is already starting; give the settings page a
@@ -844,8 +879,8 @@ fn open_settings(app: AppHandle) -> Result<(), String> {
         return Ok(());
     }
     WebviewWindowBuilder::new(&app, "settings", WebviewUrl::App("settings.html".into()))
-        .title("Voidshot — Settings")
-        .inner_size(560.0, 900.0)
+        .title(tr(&app, "Voidshot — Settings", "Voidshot — Настройки"))
+        .inner_size(560.0, 960.0)
         .min_inner_size(520.0, 560.0)
         .resizable(true)
         .build()
@@ -865,18 +900,25 @@ fn reveal_path(app: AppHandle, path: String) -> Result<(), String> {
 // tray + app setup
 // ---------------------------------------------------------------------------
 
-fn build_tray(app: &AppHandle) -> Result<()> {
-    let capture_item = MenuItem::with_id(app, "capture", "New capture", true, None::<&str>)?;
-    let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
-    let diag_item = MenuItem::with_id(app, "diagnostics", "Copy diagnostics", true, None::<&str>)?;
+fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let item = |id: &str, en: &str, ru: &str| {
+        MenuItem::with_id(app, id, tr(app, en, ru), true, None::<&str>)
+    };
+    let capture_item = item("capture", "New capture", "Новый скрин")?;
+    let settings_item = item("settings", "Settings", "Настройки")?;
+    let diag_item = item("diagnostics", "Copy diagnostics", "Скопировать диагностику")?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(
+    let quit_item = item("quit", "Quit", "Выход")?;
+    Menu::with_items(
         app,
         &[&capture_item, &settings_item, &diag_item, &sep, &quit_item],
-    )?;
+    )
+}
 
-    let mut builder = TrayIconBuilder::with_id("voidshot-tray")
+fn build_tray(app: &AppHandle) -> Result<()> {
+    let menu = tray_menu(app)?;
+
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("Voidshot")
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -976,6 +1018,7 @@ pub fn run() {
             close_pin,
             copy_pin,
             get_settings,
+            ui_language,
             set_settings,
             open_settings,
             reveal_path,

@@ -32,6 +32,9 @@ pub struct Settings {
     /// for permission on every start, hence off by default.
     #[serde(default)]
     pub run_as_admin: bool,
+    /// "auto" (follow Windows), "en" or "ru".
+    #[serde(default = "default_language")]
+    pub language: String,
     /// Settings format revision. Files written before this field existed load
     /// as 0 and get migrated once in `load`.
     #[serde(default)]
@@ -42,6 +45,32 @@ const SCHEMA: u32 = 1;
 
 fn default_true() -> bool {
     true
+}
+
+fn default_language() -> String {
+    "auto".into()
+}
+
+/// Russian UI either by choice or because Windows itself is in Russian (or
+/// Belarusian/Kazakh, where Russian is the usual second language).
+pub fn russian(settings: &Settings) -> bool {
+    match settings.language.as_str() {
+        "ru" => true,
+        "en" => false,
+        _ => system_russian(),
+    }
+}
+
+#[cfg(windows)]
+fn system_russian() -> bool {
+    use windows::Win32::Globalization::GetUserDefaultUILanguage;
+    let primary = unsafe { GetUserDefaultUILanguage() } & 0x3ff;
+    matches!(primary, 0x19 | 0x23 | 0x3f)
+}
+
+#[cfg(not(windows))]
+fn system_russian() -> bool {
+    std::env::var("LANG").is_ok_and(|l| l.starts_with("ru"))
 }
 
 impl Default for Settings {
@@ -58,6 +87,7 @@ impl Default for Settings {
             show_magnifier: true,
             autostart: true,
             run_as_admin: false,
+            language: default_language(),
             schema: SCHEMA,
         }
     }
