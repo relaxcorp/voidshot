@@ -110,6 +110,7 @@ Both the metadata strip and the acropalypse guard have Rust regression tests
 - **Pin** a shot as an always-on-top floating window (drag to move, wheel to resize)
 - Magnifier with pixel coordinates for exact edges
 - Undo/redo, PNG or JPEG output, `Ctrl+S` saves straight to the folder
+- English and Russian interface, following the Windows language by default
 - Works over admin windows (Task Manager and friends) when you opt in, see below
 - Optional **start with Windows**, so PrintScreen keeps opening Voidshot after a reboot
 

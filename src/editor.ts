@@ -1,4 +1,5 @@
 import { drawShape, flatten } from "./draw";
+import { t } from "./i18n";
 import { newSeed, pad as padRect, snap } from "./redact";
 import {
   clampRect,
@@ -181,7 +182,7 @@ export class Editor {
       if (this.canvas.hasPointerCapture(e.pointerId)) {
         this.canvas.releasePointerCapture(e.pointerId);
       }
-      this.host.onStatus("Type your note, then press Esc or click away");
+      this.host.onStatus(t("Type your note, then press Esc or click away"));
       this.beginTextEntry(p);
       return;
     }
@@ -256,7 +257,7 @@ export class Editor {
         this.run(this.mode === "text" ? "ocr" : "copy");
         return;
       }
-      this.host.onStatus("Drag to adjust · pick a tool · Enter to copy");
+      this.host.onStatus(t("Drag to adjust · pick a tool · Enter to copy"));
       return;
     }
 
@@ -512,7 +513,7 @@ export class Editor {
     }
     const canvas = this.render();
     if (!canvas) {
-      this.host.onStatus("Select a region first", "error");
+      this.host.onStatus(t("Select a region first"), "error");
       return;
     }
     this.host.onAction(action, canvas);

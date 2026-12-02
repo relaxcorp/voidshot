@@ -1,4 +1,5 @@
 import type { Editor } from "./editor";
+import { t } from "./i18n";
 import type { RedactStyle, ToolId } from "./types";
 
 export interface ToolbarHandle {
@@ -63,19 +64,19 @@ export function buildToolbar(
   onChange: () => void,
 ): ToolbarHandle {
   root.innerHTML = `
-    <div class="vs-grip" id="vs-grip" title="Drag to move the toolbar" aria-hidden="true">
+    <div class="vs-grip" id="vs-grip" title="${t("Drag to move the toolbar")}" aria-hidden="true">
       <svg viewBox="0 0 8 20"><circle cx="2" cy="4" r="1.3"/><circle cx="6" cy="4" r="1.3"/><circle cx="2" cy="10" r="1.3"/><circle cx="6" cy="10" r="1.3"/><circle cx="2" cy="16" r="1.3"/><circle cx="6" cy="16" r="1.3"/></svg>
     </div>
     <div class="vs-group" id="vs-tools">
       ${TOOLS.map(
-        (t) => `<button class="vs-btn" data-tool="${t.id}" title="${t.label} (${t.key})" aria-label="${t.label}">${icon(t.id)}</button>`,
+        (tool) => `<button class="vs-btn" data-tool="${tool.id}" title="${t(tool.label)} (${tool.key})" aria-label="${t(tool.label)}">${icon(tool.id)}</button>`,
       ).join("")}
     </div>
     <div class="vs-sep"></div>
     <!-- Colour is collapsed into a single swatch that opens a popover, so the
          bar stays short instead of showing the whole palette inline. -->
     <div class="vs-group" id="vs-color">
-      <button class="vs-swatch vs-color-toggle" id="vs-color-toggle" title="Colour"></button>
+      <button class="vs-swatch vs-color-toggle" id="vs-color-toggle" title="${t("Colour")}"></button>
       <div class="vs-pop" id="vs-color-pop" hidden>
         ${colors
           .map((c) => `<button class="vs-swatch" data-color="${c}" style="--swatch:${c}" title="${c}"></button>`)
@@ -83,32 +84,32 @@ export function buildToolbar(
       </div>
     </div>
     <div class="vs-group vs-stack" id="vs-width">
-      <input type="range" min="1" max="24" step="1" value="4" aria-label="Stroke width" />
+      <input type="range" min="1" max="24" step="1" value="4" aria-label="${t("Stroke width")}" />
     </div>
     <!-- Redaction style is also collapsed behind one button + popover. -->
     <div class="vs-group vs-redact" id="vs-redact" hidden>
-      <button class="vs-btn vs-redact-toggle" id="vs-redact-toggle" title="Redaction style">
-        <span id="vs-redact-label">Blur</span>${icon("chevron")}
+      <button class="vs-btn vs-redact-toggle" id="vs-redact-toggle" title="${t("Redaction style")}">
+        <span id="vs-redact-label">${t("Blur")}</span>${icon("chevron")}
       </button>
       <div class="vs-pop" id="vs-redact-pop" hidden>
         ${REDACT_STYLES.map(
-          (s) => `<button class="vs-chip" data-style="${s.id}">${s.label}</button>`,
+          (s) => `<button class="vs-chip" data-style="${s.id}">${t(s.label)}</button>`,
         ).join("")}
       </div>
-      <input type="range" min="4" max="40" step="1" value="14" aria-label="Redaction strength" />
+      <input type="range" min="4" max="40" step="1" value="14" aria-label="${t("Redaction strength")}" />
     </div>
     <div class="vs-sep"></div>
     <div class="vs-group">
-      <button class="vs-btn" data-cmd="undo" title="Undo (Ctrl+Z)">${icon("undo")}</button>
-      <button class="vs-btn" data-cmd="redo" title="Redo (Ctrl+Shift+Z)">${icon("redo")}</button>
+      <button class="vs-btn" data-cmd="undo" title="${t("Undo")} (Ctrl+Z)">${icon("undo")}</button>
+      <button class="vs-btn" data-cmd="redo" title="${t("Redo")} (Ctrl+Shift+Z)">${icon("redo")}</button>
     </div>
     <div class="vs-sep"></div>
     <div class="vs-group">
-      <button class="vs-btn" data-cmd="ocr" title="Copy text (Ctrl+Shift+C)">${icon("ocr")}</button>
-      <button class="vs-btn" data-cmd="pin" title="Pin on top">${icon("pin")}</button>
-      <button class="vs-btn" data-cmd="save" title="Save (Ctrl+S)">${icon("save")}</button>
-      <button class="vs-btn vs-primary" data-cmd="copy" title="Copy (Enter)">${icon("copy")}</button>
-      <button class="vs-btn vs-danger" data-cmd="cancel" title="Cancel (Esc)">${icon("close")}</button>
+      <button class="vs-btn" data-cmd="ocr" title="${t("Copy text")} (Ctrl+Shift+C)">${icon("ocr")}</button>
+      <button class="vs-btn" data-cmd="pin" title="${t("Pin on top")}">${icon("pin")}</button>
+      <button class="vs-btn" data-cmd="save" title="${t("Save")} (Ctrl+S)">${icon("save")}</button>
+      <button class="vs-btn vs-primary" data-cmd="copy" title="${t("Copy")} (Enter)">${icon("copy")}</button>
+      <button class="vs-btn vs-danger" data-cmd="cancel" title="${t("Cancel")} (Esc)">${icon("close")}</button>
     </div>
   `;
 
@@ -236,7 +237,7 @@ export function buildToolbar(
     });
     colorToggle.style.setProperty("--swatch", editor.color);
     const activeStyle = REDACT_STYLES.find((s) => s.id === editor.redactStyle);
-    if (activeStyle) redactLabel.textContent = activeStyle.label;
+    if (activeStyle) redactLabel.textContent = t(activeStyle.label);
 
     // Redaction has its own controls and no colour, so swap the panels.
     const isRedact = editor.tool === "redact";

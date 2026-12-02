@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { loadLanguage, t, translateDom } from "./i18n";
 import type { RedactStyle, Settings } from "./types";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -16,6 +17,7 @@ const quickSave = $<HTMLInputElement>("quick_save");
 const showMagnifier = $<HTMLInputElement>("show_magnifier");
 const autostart = $<HTMLInputElement>("autostart");
 const runAsAdmin = $<HTMLInputElement>("run_as_admin");
+const language = $<HTMLSelectElement>("language");
 const savedFlag = $<HTMLSpanElement>("saved");
 
 /** Translate a KeyboardEvent into Tauri's accelerator syntax. */
@@ -78,11 +80,14 @@ async function save(): Promise<void> {
     show_magnifier: showMagnifier.checked,
     autostart: autostart.checked,
     run_as_admin: runAsAdmin.checked,
+    language: language.value,
   };
   try {
     await invoke("set_settings", { new: next });
+    const relabel = next.language !== loaded.language;
     loaded = next;
-    flash("Saved");
+    if (relabel) await applyLanguage();
+    flash(t("Saved"));
   } catch (e) {
     // Put back whatever did not take (a refused UAC prompt, a taken hotkey).
     runAsAdmin.checked = loaded.run_as_admin;
@@ -111,6 +116,13 @@ function bindSegment(segId: string, select: HTMLSelectElement): () => void {
 
 const syncFormat = bindSegment("format_seg", format);
 const syncRedact = bindSegment("redact_seg", redactStyle);
+const syncLanguage = bindSegment("language_seg", language);
+
+async function applyLanguage(): Promise<void> {
+  await loadLanguage();
+  translateDom();
+  document.title = t("Voidshot — Settings");
+}
 
 hotkey.addEventListener("keydown", (e) => {
   e.preventDefault();
@@ -129,7 +141,7 @@ quality.addEventListener("input", () => {
   qualityVal.textContent = quality.value;
 });
 
-for (const el of [quality, redactStyle, redactPadding, saveDir]) {
+for (const el of [quality, redactStyle, redactPadding, saveDir, language]) {
   el.addEventListener("change", () => void save());
 }
 for (const el of [copyOnSave, quickSave, showMagnifier, autostart, runAsAdmin]) {
@@ -161,9 +173,11 @@ async function load(): Promise<void> {
   showMagnifier.checked = s.show_magnifier;
   autostart.checked = s.autostart;
   runAsAdmin.checked = s.run_as_admin;
+  language.value = ["en", "ru"].includes(s.language) ? s.language : "auto";
   qualityField.hidden = format.value !== "jpg";
   syncFormat();
   syncRedact();
+  syncLanguage();
 }
 
-void load();
+void applyLanguage().then(load);

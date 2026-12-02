@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { loadLanguage, t, translateDom } from "./i18n";
 
 const img = document.getElementById("pin-image") as HTMLImageElement;
 const appWindow = getCurrentWindow();
@@ -72,4 +73,8 @@ window.addEventListener(
   { passive: false },
 );
 
+void loadLanguage().then(() => {
+  translateDom();
+  img.alt = t("Pinned screenshot");
+});
 void boot();

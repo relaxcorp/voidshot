@@ -56,6 +56,8 @@ windows = { version = "0.62", features = [
   "Win32_UI_Shell",
   # Active-window capture (Alt+PrintScreen)
   "Win32_Graphics_Dwm",
+  # Default UI language from the Windows display language
+  "Win32_Globalization",
 ] }
 
 [profile.release]

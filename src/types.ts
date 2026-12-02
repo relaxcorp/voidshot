@@ -51,6 +51,7 @@ export interface Settings {
   show_magnifier: boolean;
   autostart: boolean;
   run_as_admin: boolean;
+  language: string;
   schema: number;
 }
 
