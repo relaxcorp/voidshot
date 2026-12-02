@@ -1,0 +1,17 @@
+# Changelog
+
+## 0.2.0
+
+- Capture modes: Shift+PrintScreen copies a region on release, Alt+PrintScreen copies the active window, Ctrl+Shift+PrintScreen copies the text in a region
+- Copy text from the editor (Ctrl+Shift+C), using the OCR built into Windows
+- Optional "Work over admin windows": runs elevated so PrintScreen works over Task Manager and other admin apps
+- Fixed: on several monitors the first capture after idle could squeeze every screen into one
+- Fixed: Undo/Redo stayed disabled after drawing until another tool was clicked
+- Fixed: editor shortcuts did nothing with a non-Latin keyboard layout active
+- Fixed: holding PrintScreen started several captures
+- Ctrl+S saves straight to the folder; Ctrl+Shift+S still asks where
+- Tray > Copy diagnostics: sizes and timings of recent captures, for bug reports
+
+## 0.1.0
+
+First release.
