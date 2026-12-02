@@ -199,6 +199,9 @@ async function startCapture(): Promise<void> {
   editor = new Editor(canvas, bitmap, geometry, settings, {
     onAction: (action, result) => void handleAction(action, result),
     onStatus: setStatus,
+    // Drawing on the canvas never goes through the toolbar, so without this
+    // the undo/redo buttons kept the state from the last toolbar click.
+    onChange: () => toolbar?.sync(),
   });
 
   toolbar = buildToolbar(document.getElementById("toolbar") as HTMLDivElement, editor, COLORS, () =>
