@@ -23,6 +23,8 @@ export type EditorAction = "copy" | "save" | "save_as" | "pin" | "ocr" | "cancel
 export interface EditorHost {
   onAction(action: EditorAction, canvas: HTMLCanvasElement | null): void;
   onStatus(message: string, kind?: "info" | "error"): void;
+  /** Shapes or history changed from the canvas side (not via the toolbar). */
+  onChange(): void;
 }
 
 interface Drag {
@@ -153,6 +155,7 @@ export class Editor {
         this.undoStack.length = 0;
         this.redoStack.length = 0;
         this.counter = 1;
+        this.host.onChange();
         this.selection = { x: p.x, y: p.y, w: 0, h: 0 };
         this.drag = {
           tool: "select",
@@ -446,6 +449,7 @@ export class Editor {
     this.undoStack.push(this.shapes.map((s) => ({ ...s })));
     if (this.undoStack.length > 100) this.undoStack.shift();
     this.redoStack.length = 0;
+    this.host.onChange();
   }
 
   undo(): void {
@@ -453,6 +457,7 @@ export class Editor {
     if (!prev) return;
     this.redoStack.push(this.shapes.map((s) => ({ ...s })));
     this.shapes = prev;
+    this.host.onChange();
     this.requestRender();
   }
 
@@ -461,6 +466,7 @@ export class Editor {
     if (!next) return;
     this.undoStack.push(this.shapes.map((s) => ({ ...s })));
     this.shapes = next;
+    this.host.onChange();
     this.requestRender();
   }
 

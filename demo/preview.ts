@@ -6,9 +6,11 @@
  * screenshotted without a desktop session.
  */
 import { Editor } from "../src/editor";
-import { buildToolbar } from "../src/toolbar";
+import { buildToolbar, type ToolbarHandle } from "../src/toolbar";
 import { newSeed } from "../src/redact";
 import type { DesktopGeometry, Settings } from "../src/types";
+
+let tb: ToolbarHandle | null = null;
 
 const COLORS = ["#ff3b30", "#ff9f0a", "#ffe14d", "#32d74b", "#4da3ff", "#bf5af2", "#ffffff", "#101418"];
 
@@ -124,6 +126,7 @@ async function boot(): Promise<void> {
       el.textContent = m;
       el.classList.add("visible");
     },
+    onChange: () => tb?.sync(),
   });
 
   // Scripted state so the screenshot shows a realistic in-progress edit.
@@ -160,7 +163,7 @@ async function boot(): Promise<void> {
   ];
 
   // Build the toolbar last: it syncs its active states from the editor.
-  buildToolbar(document.getElementById("toolbar") as HTMLDivElement, editor, COLORS, () =>
+  tb = buildToolbar(document.getElementById("toolbar") as HTMLDivElement, editor, COLORS, () =>
     editor.requestRender(),
   );
 
