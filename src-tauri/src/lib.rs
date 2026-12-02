@@ -3,6 +3,7 @@ mod diag;
 mod elevation;
 mod hook;
 mod imageio;
+mod keys;
 mod ocr;
 mod settings;
 mod textmerge;
@@ -775,8 +776,15 @@ fn set_settings(
     state: tauri::State<'_, AppState>,
     new: Settings,
 ) -> Result<(), String> {
+    let chords = new
+        .keys
+        .chords()
+        .map_err(|e| e.message(settings::russian(&new)))?;
+
+    // Windows: the keyboard hook owns every capture shortcut. Elsewhere the
+    // single global hotkey is all there is.
     let old_hotkey = state.settings().hotkey.clone();
-    if new.hotkey != old_hotkey {
+    if !cfg!(windows) && new.hotkey != old_hotkey {
         rebind_hotkey(&app, &old_hotkey, &new.hotkey).map_err(|e| e.to_string())?;
     }
 
@@ -809,6 +817,7 @@ fn set_settings(
     }
 
     let language_changed = state.settings().language != new.language;
+    hook::set_bindings(chords);
     *state.settings() = new.clone();
     settings::save(&app, &new).map_err(|e| e.to_string())?;
 
@@ -827,6 +836,31 @@ fn set_settings(
         });
     }
     Ok(())
+}
+
+/// Settings window: wait for the next key combination and return it as text.
+/// `None` means the user pressed Esc or walked away.
+#[tauri::command]
+async fn record_keys(app: AppHandle) -> Result<Option<String>, String> {
+    if !cfg!(windows) {
+        return Err(tr(
+            &app,
+            "Capture modes are Windows-only",
+            "Режимы захвата есть только в Windows",
+        ));
+    }
+    let chord =
+        tauri::async_runtime::spawn_blocking(|| hook::record(std::time::Duration::from_secs(15)))
+            .await
+            .map_err(|e| e.to_string())?;
+    let Some(chord) = chord else { return Ok(None) };
+    let bare = !(chord.ctrl || chord.shift || chord.alt || chord.win);
+    if bare && chord.vk == 0x08 {
+        return Ok(Some(String::new())); // Backspace: mode off
+    }
+    let russian = settings::russian(&app.state::<AppState>().settings());
+    chord.check().map_err(|e| e.message(russian))?;
+    Ok(Some(chord.to_string()))
 }
 
 fn rebind_hotkey(app: &AppHandle, old: &str, new: &str) -> Result<()> {
@@ -848,6 +882,7 @@ fn rebind_hotkey(app: &AppHandle, old: &str, new: &str) -> Result<()> {
 /// open Snipping Tool" is ON by default, which means the OS swallows
 /// PrintScreen before we ever see it. Silently failing would leave the app
 /// looking dead, so walk a chain and report which one stuck.
+#[cfg_attr(windows, allow(dead_code))]
 fn register_hotkey_with_fallbacks(app: &AppHandle, preferred: &str) -> Option<String> {
     let fallbacks = [
         preferred,
@@ -1020,12 +1055,14 @@ pub fn run() {
             get_settings,
             ui_language,
             set_settings,
+            record_keys,
             open_settings,
             reveal_path,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
 
+            #[cfg_attr(windows, allow(unused_mut))]
             let mut loaded = settings::load(&handle);
 
             // Hand over to an elevated copy before registering any hotkey, so
@@ -1039,6 +1076,7 @@ pub fn run() {
                 std::process::exit(0);
             }
 
+            #[cfg(not(windows))]
             match register_hotkey_with_fallbacks(&handle, &loaded.hotkey) {
                 Some(active) if active != loaded.hotkey => {
                     // Persist what actually works, so the settings window shows
@@ -1074,15 +1112,30 @@ pub fn run() {
                 } else {
                     hook::clear_autostart();
                 }
+                // A hand-edited settings file with a broken shortcut must not
+                // leave the app deaf: fall back to the stock keys.
+                let state = app.state::<AppState>();
+                let chords = {
+                    let mut s = state.settings();
+                    match s.keys.chords() {
+                        Ok(c) => c,
+                        Err(e) => {
+                            eprintln!("[voidshot] {}, using default keys", e.message(false));
+                            s.keys = keys::Keys::default();
+                            s.keys.chords().unwrap_or_default()
+                        }
+                    }
+                };
+                hook::set_bindings(chords);
                 let h = handle.clone();
-                hook::install(Box::new(move |combo| {
+                hook::install(Box::new(move |mode| {
                     let app = h.clone();
-                    match combo {
-                        hook::Combo::Plain => spawn_capture(app, "hook", "edit"),
-                        hook::Combo::Shift => spawn_capture(app, "hook", "quick"),
-                        hook::Combo::CtrlShift => spawn_capture(app, "hook", "text"),
-                        hook::Combo::Ctrl => spawn_instant(app, "hook"),
-                        hook::Combo::Alt => spawn_window(app, "hook"),
+                    match mode {
+                        keys::Mode::Edit => spawn_capture(app, "hook", "edit"),
+                        keys::Mode::Quick => spawn_capture(app, "hook", "quick"),
+                        keys::Mode::Text => spawn_capture(app, "hook", "text"),
+                        keys::Mode::Instant => spawn_instant(app, "hook"),
+                        keys::Mode::Window => spawn_window(app, "hook"),
                     }
                 }));
             }

@@ -141,6 +141,10 @@ icon always works.
 | `Alt`+`PrintScreen` | Active window to the clipboard |
 | `Ctrl`+`Shift`+`PrintScreen` | Select a region, its text is on the clipboard |
 
+These are the defaults. In Settings, click a shortcut and press new keys
+(Esc cancels, Backspace turns that mode off). Letters and digits need Ctrl, Alt
+or Win with them; F-keys, PrintScreen, Pause and Insert work on their own.
+
 ### Keyboard
 
 | Key | Action |

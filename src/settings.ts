@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { loadLanguage, t, translateDom } from "./i18n";
-import type { RedactStyle, Settings } from "./types";
+import { DEFAULT_KEYS, type ModeKeys, type RedactStyle, type Settings } from "./types";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -19,6 +19,11 @@ const autostart = $<HTMLInputElement>("autostart");
 const runAsAdmin = $<HTMLInputElement>("run_as_admin");
 const language = $<HTMLSelectElement>("language");
 const savedFlag = $<HTMLSpanElement>("saved");
+const keysHint = $<HTMLParagraphElement>("keys_hint");
+
+// The keyboard hook that owns the mode keys exists only on Windows; anywhere
+// else the single extra shortcut is the way in.
+if (/Windows/.test(navigator.userAgent)) $<HTMLDivElement>("hotkey_row").hidden = true;
 
 /** Translate a KeyboardEvent into Tauri's accelerator syntax. */
 function toAccelerator(e: KeyboardEvent): string | null {
@@ -69,6 +74,7 @@ async function save(): Promise<void> {
   if (!loaded) return;
   const next: Settings = {
     ...loaded,
+    keys: { ...keys },
     hotkey: hotkey.value.trim(),
     save_dir: saveDir.value.trim(),
     format: format.value,
@@ -86,12 +92,17 @@ async function save(): Promise<void> {
     await invoke("set_settings", { new: next });
     const relabel = next.language !== loaded.language;
     loaded = next;
-    if (relabel) await applyLanguage();
+    if (relabel) {
+      await applyLanguage();
+      renderKeys();
+    }
     flash(t("Saved"));
   } catch (e) {
     // Put back whatever did not take (a refused UAC prompt, a taken hotkey).
     runAsAdmin.checked = loaded.run_as_admin;
     hotkey.value = loaded.hotkey;
+    keys = { ...loaded.keys };
+    renderKeys();
     flash(String(e), true);
   }
 }
@@ -148,15 +159,81 @@ for (const el of [copyOnSave, quickSave, showMagnifier, autostart, runAsAdmin]) 
   el.addEventListener("change", () => void save());
 }
 
-// Hovering a mode presses its keys on the little keyboard above it.
+// ---- capture-mode shortcuts
+
+type Mode = keyof ModeKeys;
+let keys: ModeKeys = { ...DEFAULT_KEYS };
+let recording = false;
+
+const modeRows = [...document.querySelectorAll<HTMLLIElement>(".s-modes li")];
+const bindButton = (li: HTMLLIElement) => li.querySelector<HTMLButtonElement>(".s-bind")!;
+
+/** "Ctrl+Shift+PrintScreen" -> "Ctrl + Shift + PrtSc". */
+function keyLabel(accel: string): string {
+  if (!accel) return t("Off");
+  return accel.split("+").map((k) => (k === "PrintScreen" ? "PrtSc" : k)).join(" + ");
+}
+
+function renderKeys(): void {
+  for (const li of modeRows) {
+    const accel = keys[li.dataset.mode as Mode] ?? "";
+    const b = bindButton(li);
+    b.textContent = keyLabel(accel);
+    b.classList.toggle("off", !accel);
+  }
+}
+
+// Hovering a mode presses its keys on the little keyboard above it. A key the
+// board does not have takes over the PrtSc cap for the moment.
 const caps = document.querySelectorAll<HTMLElement>(".s-cap");
-const press = (keys: string[]) => {
-  caps.forEach((c) => c.classList.toggle("on", keys.includes(c.dataset.k ?? "")));
-};
-document.querySelectorAll<HTMLLIElement>(".s-modes li").forEach((li) => {
-  li.addEventListener("mouseenter", () => press((li.dataset.keys ?? "").split(" ")));
-  li.addEventListener("mouseleave", () => press([]));
-});
+const mainCap = document.querySelector<HTMLElement>('.s-cap[data-k="prt"]')!;
+const mainCapHtml = mainCap.innerHTML;
+function press(accel: string): void {
+  const parts = accel ? accel.split("+") : [];
+  const main = parts[parts.length - 1] ?? "";
+  const down = new Set(parts.slice(0, -1).map((p) => p.toLowerCase()));
+  if (main) down.add("prt");
+  caps.forEach((c) => c.classList.toggle("on", down.has(c.dataset.k ?? "")));
+  if (main && main !== "PrintScreen") mainCap.textContent = main;
+  else mainCap.innerHTML = mainCapHtml;
+}
+for (const li of modeRows) {
+  li.addEventListener("mouseenter", () => !recording && press(keys[li.dataset.mode as Mode] ?? ""));
+  li.addEventListener("mouseleave", () => !recording && press(""));
+  bindButton(li).addEventListener("click", () => void rebind(li));
+}
+
+async function rebind(li: HTMLLIElement): Promise<void> {
+  if (recording || !loaded) return;
+  const mode = li.dataset.mode as Mode;
+  const b = bindButton(li);
+  recording = true;
+  li.classList.add("on");
+  b.classList.add("rec");
+  b.textContent = t("Press keys…");
+  keysHint.textContent = t("Esc cancels · Backspace turns the mode off");
+  try {
+    const got = await invoke<string | null>("record_keys");
+    if (got === null) return;
+    const clash = (Object.keys(keys) as Mode[]).find((m) => m !== mode && got && keys[m] === got);
+    if (clash) {
+      flash(t("{k} is already used by another mode", { k: keyLabel(got) }), true);
+      return;
+    }
+    if (got === keys[mode]) return;
+    keys = { ...keys, [mode]: got };
+    await save();
+  } catch (e) {
+    flash(String(e), true);
+  } finally {
+    recording = false;
+    li.classList.remove("on");
+    b.classList.remove("rec");
+    keysHint.textContent = t("Click a shortcut to change it");
+    renderKeys();
+    press(li.matches(":hover") ? keys[mode] : "");
+  }
+}
 
 async function load(): Promise<void> {
   const s = await invoke<Settings>("get_settings");
@@ -174,6 +251,8 @@ async function load(): Promise<void> {
   autostart.checked = s.autostart;
   runAsAdmin.checked = s.run_as_admin;
   language.value = ["en", "ru"].includes(s.language) ? s.language : "auto";
+  keys = { ...DEFAULT_KEYS, ...s.keys };
+  renderKeys();
   qualityField.hidden = format.value !== "jpg";
   syncFormat();
   syncRedact();

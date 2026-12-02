@@ -8,7 +8,7 @@
 import { Editor } from "../src/editor";
 import { buildToolbar, type ToolbarHandle } from "../src/toolbar";
 import { newSeed } from "../src/redact";
-import type { DesktopGeometry, Settings } from "../src/types";
+import { DEFAULT_KEYS, type DesktopGeometry, type Settings } from "../src/types";
 
 let tb: ToolbarHandle | null = null;
 
@@ -119,6 +119,7 @@ async function boot(): Promise<void> {
     run_as_admin: false,
     language: "auto",
     schema: 1,
+    keys: { ...DEFAULT_KEYS },
   };
 
   const canvas = document.getElementById("stage") as HTMLCanvasElement;

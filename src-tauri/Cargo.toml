@@ -1,6 +1,6 @@
 [package]
 name = "voidshot"
-version = "0.2.0"
+version = "0.2.1"
 description = "Screenshot tool with irreversible redaction"
 authors = ["Voidshot"]
 edition = "2021"
