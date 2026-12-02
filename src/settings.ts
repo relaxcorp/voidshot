@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { RedactStyle, Settings } from "./types";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -52,22 +51,100 @@ function toAccelerator(e: KeyboardEvent): string | null {
   return parts.join("+");
 }
 
+// Fields this window has no control for ride along untouched on save.
+let loaded: Settings | null = null;
+let flashTimer = 0;
+
+function flash(text: string, error = false): void {
+  savedFlag.textContent = text;
+  savedFlag.classList.toggle("err", error);
+  savedFlag.classList.add("visible");
+  window.clearTimeout(flashTimer);
+  flashTimer = window.setTimeout(() => savedFlag.classList.remove("visible"), error ? 4000 : 1200);
+}
+
+async function save(): Promise<void> {
+  if (!loaded) return;
+  const next: Settings = {
+    ...loaded,
+    hotkey: hotkey.value.trim(),
+    save_dir: saveDir.value.trim(),
+    format: format.value,
+    jpeg_quality: Number(quality.value) || 92,
+    copy_on_save: copyOnSave.checked,
+    quick_save: quickSave.checked,
+    redact_style: redactStyle.value as RedactStyle,
+    redact_padding: Number(redactPadding.value) || 0,
+    show_magnifier: showMagnifier.checked,
+    autostart: autostart.checked,
+    run_as_admin: runAsAdmin.checked,
+  };
+  try {
+    await invoke("set_settings", { new: next });
+    loaded = next;
+    flash("Saved");
+  } catch (e) {
+    // Put back whatever did not take (a refused UAC prompt, a taken hotkey).
+    runAsAdmin.checked = loaded.run_as_admin;
+    hotkey.value = loaded.hotkey;
+    flash(String(e), true);
+  }
+}
+
+/** Segmented buttons drive a hidden <select>, so the rest of the code sees one value. */
+function bindSegment(segId: string, select: HTMLSelectElement): () => void {
+  const seg = $<HTMLDivElement>(segId);
+  const sync = () => {
+    seg.querySelectorAll<HTMLButtonElement>("button").forEach((b) => {
+      b.classList.toggle("on", b.dataset.v === select.value);
+    });
+  };
+  seg.addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button");
+    if (!b?.dataset.v || b.dataset.v === select.value) return;
+    select.value = b.dataset.v;
+    select.dispatchEvent(new Event("change"));
+  });
+  select.addEventListener("change", sync);
+  return sync;
+}
+
+const syncFormat = bindSegment("format_seg", format);
+const syncRedact = bindSegment("redact_seg", redactStyle);
+
 hotkey.addEventListener("keydown", (e) => {
   e.preventDefault();
   const accel = toAccelerator(e);
-  if (accel) hotkey.value = accel;
+  if (!accel) return;
+  hotkey.value = accel;
+  void save();
 });
 
 format.addEventListener("change", () => {
   qualityField.hidden = format.value !== "jpg";
+  void save();
 });
 
 quality.addEventListener("input", () => {
   qualityVal.textContent = quality.value;
 });
 
-// Fields this window has no control for ride along untouched on save.
-let loaded: Settings | null = null;
+for (const el of [quality, redactStyle, redactPadding, saveDir]) {
+  el.addEventListener("change", () => void save());
+}
+for (const el of [copyOnSave, quickSave, showMagnifier, autostart, runAsAdmin]) {
+  el.addEventListener("change", () => void save());
+}
+
+// Hovering a mode presses its keys on the little keyboard above it.
+const caps = document.querySelectorAll<HTMLElement>(".s-cap");
+const press = (keys: string[]) => {
+  caps.forEach((c) => c.classList.toggle("on", keys.includes(c.dataset.k ?? "")));
+};
+document.querySelectorAll<HTMLLIElement>(".s-modes li").forEach((li) => {
+  li.addEventListener("mouseenter", () => press((li.dataset.keys ?? "").split(" ")));
+  li.addEventListener("mouseleave", () => press([]));
+});
 
 async function load(): Promise<void> {
   const s = await invoke<Settings>("get_settings");
@@ -85,38 +162,8 @@ async function load(): Promise<void> {
   autostart.checked = s.autostart;
   runAsAdmin.checked = s.run_as_admin;
   qualityField.hidden = format.value !== "jpg";
+  syncFormat();
+  syncRedact();
 }
-
-$<HTMLButtonElement>("save").addEventListener("click", async () => {
-  const next: Settings = {
-    hotkey: hotkey.value.trim(),
-    save_dir: saveDir.value.trim(),
-    format: format.value,
-    jpeg_quality: Number(quality.value) || 92,
-    copy_on_save: copyOnSave.checked,
-    quick_save: quickSave.checked,
-    redact_style: redactStyle.value as RedactStyle,
-    redact_padding: Number(redactPadding.value) || 0,
-    show_magnifier: showMagnifier.checked,
-    autostart: autostart.checked,
-    run_as_admin: runAsAdmin.checked,
-    schema: loaded?.schema ?? 1,
-  };
-  try {
-    await invoke("set_settings", { new: next });
-    loaded = next;
-    savedFlag.textContent = "Saved";
-    savedFlag.classList.add("visible");
-    window.setTimeout(() => savedFlag.classList.remove("visible"), 1800);
-  } catch (e) {
-    if (runAsAdmin.checked && !loaded?.run_as_admin) runAsAdmin.checked = false;
-    savedFlag.textContent = String(e);
-    savedFlag.classList.add("visible");
-  }
-});
-
-$<HTMLButtonElement>("close").addEventListener("click", () => {
-  void getCurrentWindow().close();
-});
 
 void load();
