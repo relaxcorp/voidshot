@@ -41,9 +41,22 @@ mod win {
 
     type Trigger = Box<dyn Fn(Mode) + Send + Sync>;
 
-    /// Capture action, set once at install time and read from the hook callback
-    /// (which runs on the dedicated hook thread).
-    static TRIGGER: OnceLock<Trigger> = OnceLock::new();
+    /// Work the hook hands off. Windows silently removes a low-level hook whose
+    /// callback is slow even once, so the callback itself never starts threads
+    /// or injects input; a worker thread does that.
+    enum Job {
+        Fire(Mode),
+        MaskModifier,
+    }
+    static JOBS: OnceLock<Mutex<Sender<Job>>> = OnceLock::new();
+
+    fn hand_off(job: Job) {
+        if let Some(tx) = JOBS.get() {
+            if let Ok(tx) = tx.lock() {
+                let _ = tx.send(job);
+            }
+        }
+    }
 
     /// The shortcuts in force. Swapped whole when settings change.
     static BINDINGS: RwLock<Vec<(Chord, Mode)>> = RwLock::new(Vec::new());
@@ -140,9 +153,12 @@ mod win {
     /// thinks Alt or Win was tapped alone and opens the menu bar or Start.
     /// An unassigned key in between tells it a combination happened.
     fn mask_modifier_tap(chord: &Chord) {
-        if !(chord.alt || chord.win) {
-            return;
+        if chord.alt || chord.win {
+            hand_off(Job::MaskModifier);
         }
+    }
+
+    fn send_mask_key() {
         let key = |flags| INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
@@ -225,9 +241,7 @@ mod win {
                     .and_then(|b| b.iter().find(|(c, _)| *c == chord).map(|(_, m)| *m));
                 if let Some(mode) = mode {
                     HELD.store(vk, Ordering::Relaxed);
-                    if let Some(t) = TRIGGER.get() {
-                        t(mode);
-                    }
+                    hand_off(Job::Fire(mode));
                     mask_modifier_tap(&chord);
                     // Swallow the key: Snipping Tool and everyone else never
                     // see it, so we are the only thing it triggers.
@@ -242,9 +256,18 @@ mod win {
     /// message pump (a LL hook only delivers events while the installing thread
     /// pumps messages).
     pub fn install(trigger: Trigger) {
-        if TRIGGER.set(trigger).is_err() {
+        let (tx, rx) = mpsc::channel::<Job>();
+        if JOBS.set(Mutex::new(tx)).is_err() {
             return; // already installed
         }
+        thread::spawn(move || {
+            for job in rx {
+                match job {
+                    Job::Fire(mode) => trigger(mode),
+                    Job::MaskModifier => send_mask_key(),
+                }
+            }
+        });
         thread::spawn(|| unsafe {
             let hook = match SetWindowsHookExW(WH_KEYBOARD_LL, Some(kbd_proc), None, 0) {
                 Ok(h) => h,
