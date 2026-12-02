@@ -481,6 +481,7 @@ body.settings {
 
 .s-modes li {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 6px 8px;
