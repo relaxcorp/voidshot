@@ -35,8 +35,9 @@ mod win {
         VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GetMessageW, SetWindowsHookExW, HC_ACTION, KBDLLHOOKSTRUCT, MSG,
-        WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+        CallNextHookEx, GetMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, HC_ACTION,
+        KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+        WM_TIMER,
     };
 
     type Trigger = Box<dyn Fn(Mode) + Send + Sync>;
@@ -111,6 +112,8 @@ mod win {
 
     static INSTALLED: AtomicBool = AtomicBool::new(false);
     static KEYDOWNS: AtomicU64 = AtomicU64::new(0);
+    static REHOOKS: AtomicU64 = AtomicU64::new(0);
+    const REHOOK_MS: u32 = 3000;
 
     /// One line for "Copy diagnostics": is the hook alive and seeing keys.
     pub fn stats() -> String {
@@ -124,9 +127,10 @@ mod win {
             })
             .unwrap_or_default();
         format!(
-            "hook installed={} keydowns={} keys=[{bound}]",
+            "hook installed={} keydowns={} rehooks={} keys=[{bound}]",
             INSTALLED.load(Ordering::Relaxed),
-            KEYDOWNS.load(Ordering::Relaxed)
+            KEYDOWNS.load(Ordering::Relaxed),
+            REHOOKS.load(Ordering::Relaxed)
         )
     }
 
@@ -269,20 +273,30 @@ mod win {
             }
         });
         thread::spawn(|| unsafe {
-            let hook = match SetWindowsHookExW(WH_KEYBOARD_LL, Some(kbd_proc), None, 0) {
+            let mut hook = match SetWindowsHookExW(WH_KEYBOARD_LL, Some(kbd_proc), None, 0) {
                 Ok(h) => h,
                 Err(e) => {
                     eprintln!("[voidshot] keyboard hook install failed: {e}");
                     return;
                 }
             };
-            let _ = hook; // kept alive for the life of the thread (= the app)
             INSTALLED.store(true, Ordering::Relaxed);
 
+            // Windows removes a low-level hook without a word when one call
+            // overruns its time budget: a loaded system, a busy start-up, waking
+            // from sleep. Nothing tells us it happened, so hook again every few
+            // seconds. The new hook goes in before the old one comes out, so no
+            // key slips through; while both exist the newer one swallows first.
+            SetTimer(None, 0, REHOOK_MS, None);
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-                // No dispatch needed: the hook fires on its own. We only need to
-                // keep the message queue serviced so the hook stays live.
+                if msg.message == WM_TIMER {
+                    if let Ok(fresh) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kbd_proc), None, 0) {
+                        let _ = UnhookWindowsHookEx(hook);
+                        hook = fresh;
+                        REHOOKS.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
             }
         });
     }
