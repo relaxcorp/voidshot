@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { loadLanguage, t, translateDom } from "./i18n";
+import { chordOf, isModifier, keyName, listenForModeKeys, readsOn } from "./pagekeys";
 import { DEFAULT_KEYS, type ModeKeys, type RedactStyle, type Settings } from "./types";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -203,6 +204,37 @@ for (const li of modeRows) {
   bindButton(li).addEventListener("click", () => void rebind(li));
 }
 
+/**
+ * The next key combination pressed in this window. null = cancelled (Esc, a
+ * click, the window losing focus), "" = Backspace, i.e. turn the mode off.
+ */
+function nextChord(): Promise<string | null> {
+  return new Promise((resolve) => {
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.repeat || isModifier(e) || !readsOn(e)) return;
+      const bare = !(e.ctrlKey || e.shiftKey || e.altKey || e.metaKey);
+      const name = keyName(e);
+      if (bare && name === "Escape") return done(null);
+      if (bare && name === "Backspace") return done("");
+      done(chordOf(e, name ?? (e.code || e.key || "?")));
+    };
+    const cancel = () => done(null);
+    const done = (result: string | null) => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keyup", onKey, true);
+      window.removeEventListener("pointerdown", cancel, true);
+      window.removeEventListener("blur", cancel);
+      resolve(result);
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", onKey, true);
+    window.addEventListener("pointerdown", cancel, true);
+    window.addEventListener("blur", cancel);
+  });
+}
+
 async function rebind(li: HTMLLIElement): Promise<void> {
   if (recording || !loaded) return;
   const mode = li.dataset.mode as Mode;
@@ -212,9 +244,12 @@ async function rebind(li: HTMLLIElement): Promise<void> {
   b.classList.add("rec");
   b.textContent = t("Press keys…");
   keysHint.textContent = t("Esc cancels · Backspace turns the mode off");
+  // The global hook would otherwise eat a shortcut that is already bound.
+  await invoke("pause_hotkeys", { paused: true }).catch(() => {});
   try {
-    const got = await invoke<string | null>("record_keys");
-    if (got === null) return;
+    const raw = await nextChord();
+    if (raw === null) return;
+    const got = raw === "" ? "" : await invoke<string>("normalize_keys", { keys: raw });
     const clash = (Object.keys(keys) as Mode[]).find((m) => m !== mode && got && keys[m] === got);
     if (clash) {
       flash(t("{k} is already used by another mode", { k: keyLabel(got) }), true);
@@ -226,6 +261,7 @@ async function rebind(li: HTMLLIElement): Promise<void> {
   } catch (e) {
     flash(String(e), true);
   } finally {
+    void invoke("pause_hotkeys", { paused: false }).catch(() => {});
     recording = false;
     li.classList.remove("on");
     b.classList.remove("rec");
@@ -234,6 +270,10 @@ async function rebind(li: HTMLLIElement): Promise<void> {
     press(li.matches(":hover") ? keys[mode] : "");
   }
 }
+
+// Capture shortcuts pressed while this window is in front never reach the
+// global hook; answer them here.
+listenForModeKeys(() => (loaded ? keys : null), () => recording);
 
 async function load(): Promise<void> {
   const s = await invoke<Settings>("get_settings");

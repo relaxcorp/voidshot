@@ -23,7 +23,7 @@ mod win {
     use std::sync::mpsc::{self, Sender};
     use std::sync::{Mutex, OnceLock, RwLock};
     use std::thread;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     use windows::core::w;
     use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
@@ -32,18 +32,32 @@ mod win {
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-        VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+        VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GetMessageW, SetWindowsHookExW, HC_ACTION, KBDLLHOOKSTRUCT, MSG,
-        WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+        CallNextHookEx, GetMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, HC_ACTION,
+        KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+        WM_TIMER,
     };
 
     type Trigger = Box<dyn Fn(Mode) + Send + Sync>;
 
-    /// Capture action, set once at install time and read from the hook callback
-    /// (which runs on the dedicated hook thread).
-    static TRIGGER: OnceLock<Trigger> = OnceLock::new();
+    /// Work the hook hands off. Windows silently removes a low-level hook whose
+    /// callback is slow even once, so the callback itself never starts threads
+    /// or injects input; a worker thread does that.
+    enum Job {
+        Fire(Mode),
+        MaskModifier,
+    }
+    static JOBS: OnceLock<Mutex<Sender<Job>>> = OnceLock::new();
+
+    fn hand_off(job: Job) {
+        if let Some(tx) = JOBS.get() {
+            if let Ok(tx) = tx.lock() {
+                let _ = tx.send(job);
+            }
+        }
+    }
 
     /// The shortcuts in force. Swapped whole when settings change.
     static BINDINGS: RwLock<Vec<(Chord, Mode)>> = RwLock::new(Vec::new());
@@ -75,24 +89,37 @@ mod win {
         }
     }
 
-    /// While the settings window waits for a new shortcut, the next key press
-    /// goes there instead of starting a capture.
-    static RECORDING: AtomicBool = AtomicBool::new(false);
-    static RECORDER: Mutex<Option<Sender<Option<Chord>>>> = Mutex::new(None);
+    /// While the settings window records a new shortcut the hook stands
+    /// aside, so the page gets every key (a stuck page cannot leave it off:
+    /// the pause runs out on its own).
+    static PAUSED_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
 
-    /// Wait for the user to press a combination. `None` = Esc or timeout.
-    pub fn record(timeout: Duration) -> Option<Chord> {
-        let (tx, rx) = mpsc::channel();
-        if let Ok(mut r) = RECORDER.lock() {
-            *r = Some(tx);
-        }
-        RECORDING.store(true, Ordering::SeqCst);
-        let got = rx.recv_timeout(timeout).ok().flatten();
-        RECORDING.store(false, Ordering::SeqCst);
-        if let Ok(mut r) = RECORDER.lock() {
-            *r = None;
-        }
-        got
+    pub fn pause(on: bool) {
+        PAUSED_UNTIL_MS.store(if on { now_ms() + 30_000 } else { 0 }, Ordering::Relaxed);
+    }
+
+    static INSTALLED: AtomicBool = AtomicBool::new(false);
+    static KEYDOWNS: AtomicU64 = AtomicU64::new(0);
+    static REHOOKS: AtomicU64 = AtomicU64::new(0);
+    const REHOOK_MS: u32 = 3000;
+
+    /// One line for "Copy diagnostics": is the hook alive and seeing keys.
+    pub fn stats() -> String {
+        let bound = BINDINGS
+            .read()
+            .map(|b| {
+                b.iter()
+                    .map(|(c, _)| c.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default();
+        format!(
+            "hook installed={} keydowns={} rehooks={} keys=[{bound}]",
+            INSTALLED.load(Ordering::Relaxed),
+            KEYDOWNS.load(Ordering::Relaxed),
+            REHOOKS.load(Ordering::Relaxed)
+        )
     }
 
     fn down(vk: VIRTUAL_KEY) -> bool {
@@ -110,17 +137,16 @@ mod win {
         }
     }
 
-    fn is_modifier(vk: u32) -> bool {
-        matches!(vk, 0x10..=0x12 | 0xA0..=0xA5 | 0x5B | 0x5C)
-    }
-
     /// We ate the key between Alt/Win going down and up, so on release Windows
     /// thinks Alt or Win was tapped alone and opens the menu bar or Start.
     /// An unassigned key in between tells it a combination happened.
     fn mask_modifier_tap(chord: &Chord) {
-        if !(chord.alt || chord.win) {
-            return;
+        if chord.alt || chord.win {
+            hand_off(Job::MaskModifier);
         }
+    }
+
+    fn send_mask_key() {
         let key = |flags| INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
@@ -156,6 +182,9 @@ mod win {
             let vk = (*(lparam.0 as *const KBDLLHOOKSTRUCT)).vkCode;
             let key_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
             let key_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+            if key_down {
+                KEYDOWNS.fetch_add(1, Ordering::Relaxed);
+            }
 
             if key_up
                 && vk != 0
@@ -167,24 +196,8 @@ mod win {
                 return LRESULT(1);
             }
 
-            if key_down && RECORDING.load(Ordering::SeqCst) && !is_modifier(vk) {
-                let chord = held_chord(vk);
-                let plain = !(chord.ctrl || chord.shift || chord.alt || chord.win);
-                let result = if plain && vk == VK_ESCAPE.0 as u32 {
-                    None
-                } else {
-                    Some(chord)
-                };
-                if let Ok(mut r) = RECORDER.lock() {
-                    if let Some(tx) = r.take() {
-                        let _ = tx.send(result);
-                    }
-                }
-                RECORDING.store(false, Ordering::SeqCst);
-                HELD.store(vk, Ordering::Relaxed);
-                LAST_DOWN_MS.store(now_ms(), Ordering::Relaxed);
-                mask_modifier_tap(&chord);
-                return LRESULT(1);
+            if key_down && is_bound(vk) && now_ms() < PAUSED_UNTIL_MS.load(Ordering::Relaxed) {
+                return CallNextHookEx(None, code, wparam, lparam);
             }
 
             if key_down && is_bound(vk) {
@@ -200,9 +213,7 @@ mod win {
                     .and_then(|b| b.iter().find(|(c, _)| *c == chord).map(|(_, m)| *m));
                 if let Some(mode) = mode {
                     HELD.store(vk, Ordering::Relaxed);
-                    if let Some(t) = TRIGGER.get() {
-                        t(mode);
-                    }
+                    hand_off(Job::Fire(mode));
                     mask_modifier_tap(&chord);
                     // Swallow the key: Snipping Tool and everyone else never
                     // see it, so we are the only thing it triggers.
@@ -217,23 +228,43 @@ mod win {
     /// message pump (a LL hook only delivers events while the installing thread
     /// pumps messages).
     pub fn install(trigger: Trigger) {
-        if TRIGGER.set(trigger).is_err() {
+        let (tx, rx) = mpsc::channel::<Job>();
+        if JOBS.set(Mutex::new(tx)).is_err() {
             return; // already installed
         }
+        thread::spawn(move || {
+            for job in rx {
+                match job {
+                    Job::Fire(mode) => trigger(mode),
+                    Job::MaskModifier => send_mask_key(),
+                }
+            }
+        });
         thread::spawn(|| unsafe {
-            let hook = match SetWindowsHookExW(WH_KEYBOARD_LL, Some(kbd_proc), None, 0) {
+            let mut hook = match SetWindowsHookExW(WH_KEYBOARD_LL, Some(kbd_proc), None, 0) {
                 Ok(h) => h,
                 Err(e) => {
                     eprintln!("[voidshot] keyboard hook install failed: {e}");
                     return;
                 }
             };
-            let _ = hook; // kept alive for the life of the thread (= the app)
+            INSTALLED.store(true, Ordering::Relaxed);
 
+            // Windows removes a low-level hook without a word when one call
+            // overruns its time budget: a loaded system, a busy start-up, waking
+            // from sleep. Nothing tells us it happened, so hook again every few
+            // seconds. The new hook goes in before the old one comes out, so no
+            // key slips through; while both exist the newer one swallows first.
+            SetTimer(None, 0, REHOOK_MS, None);
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-                // No dispatch needed: the hook fires on its own. We only need to
-                // keep the message queue serviced so the hook stays live.
+                if msg.message == WM_TIMER {
+                    if let Ok(fresh) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kbd_proc), None, 0) {
+                        let _ = UnhookWindowsHookEx(hook);
+                        hook = fresh;
+                        REHOOKS.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
             }
         });
     }
@@ -288,7 +319,7 @@ mod win {
 
 #[cfg(windows)]
 pub use win::{
-    clear_autostart, free_printscreen_key, install, record, set_autostart, set_bindings,
+    clear_autostart, free_printscreen_key, install, pause, set_autostart, set_bindings, stats,
 };
 
 // ---------------------------------------------------------------- non-Windows
@@ -301,8 +332,11 @@ pub fn install(_trigger: Box<dyn Fn(crate::keys::Mode) + Send + Sync>) {}
 pub fn set_bindings(_list: Vec<(crate::keys::Chord, crate::keys::Mode)>) {}
 
 #[cfg(not(windows))]
-pub fn record(_timeout: std::time::Duration) -> Option<crate::keys::Chord> {
-    None
+pub fn pause(_on: bool) {}
+
+#[cfg(not(windows))]
+pub fn stats() -> String {
+    "hook: not on this platform".into()
 }
 
 #[cfg(not(windows))]

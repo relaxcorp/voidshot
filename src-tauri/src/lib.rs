@@ -99,6 +99,25 @@ fn tauri_virtual_rect(app: &AppHandle) -> Result<(i32, i32, u32, u32)> {
     ))
 }
 
+/// End-to-end tests (tests/e2e) drive the pages over CDP. All webviews share
+/// one browser process, so every window gets the same arguments; the defaults
+/// are the ones Tauri would pass on its own.
+trait TestPort {
+    fn test_port(self) -> Self;
+}
+
+impl<R: tauri::Runtime, M: Manager<R>> TestPort for WebviewWindowBuilder<'_, R, M> {
+    fn test_port(self) -> Self {
+        match std::env::var("VOIDSHOT_CDP_PORT") {
+            Ok(port) if port.parse::<u16>().is_ok() => self.additional_browser_args(&format!(
+                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+                 --remote-debugging-port={port}"
+            )),
+            _ => self,
+        }
+    }
+}
+
 /// Build the overlay window (hidden). Created once at startup and reused for
 /// every capture, so the hotkey never pays the WebView2 cold-start cost — that
 /// was the bulk of the old press-to-overlay delay.
@@ -115,6 +134,7 @@ fn build_overlay_window(app: &AppHandle) -> Result<WebviewWindow> {
         .minimizable(false)
         .visible(false)
         .focused(false)
+        .test_port()
         .build()
         .context("build overlay window")
 }
@@ -636,7 +656,7 @@ fn refit_overlay(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<(u
 }
 
 #[tauri::command]
-fn copy_diagnostics(app: AppHandle) -> Result<(), String> {
+fn copy_diagnostics(app: AppHandle) -> Result<String, String> {
     let state = app.state::<AppState>();
     let mut settings = state.settings().clone();
     // The folder path usually contains the Windows user name.
@@ -659,13 +679,15 @@ fn copy_diagnostics(app: AppHandle) -> Result<(), String> {
         );
     }
     text += &format!(
-        "settings {}\n\n",
-        serde_json::to_string(&settings).unwrap_or_default()
+        "settings {}\n{}\n\n",
+        serde_json::to_string(&settings).unwrap_or_default(),
+        hook::stats()
     );
     text += &state.journal.dump();
 
     let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-    cb.set_text(text).map_err(|e| e.to_string())
+    cb.set_text(text.clone()).map_err(|e| e.to_string())?;
+    Ok(text)
 }
 
 #[tauri::command]
@@ -717,6 +739,7 @@ fn spawn_pin(
         .resizable(true)
         .inner_size(logical_w, logical_h)
         .visible(true)
+        .test_port()
         .build()
         .context("build pin window")?;
 
@@ -838,29 +861,38 @@ fn set_settings(
     Ok(())
 }
 
-/// Settings window: wait for the next key combination and return it as text.
-/// `None` means the user pressed Esc or walked away.
+/// The settings page records a new shortcut from its own key events; the
+/// keyboard hook has to stand aside meanwhile or it would eat the keys.
 #[tauri::command]
-async fn record_keys(app: AppHandle) -> Result<Option<String>, String> {
-    if !cfg!(windows) {
-        return Err(tr(
-            &app,
-            "Capture modes are Windows-only",
-            "Режимы захвата есть только в Windows",
-        ));
-    }
-    let chord =
-        tauri::async_runtime::spawn_blocking(|| hook::record(std::time::Duration::from_secs(15)))
-            .await
-            .map_err(|e| e.to_string())?;
-    let Some(chord) = chord else { return Ok(None) };
-    let bare = !(chord.ctrl || chord.shift || chord.alt || chord.win);
-    if bare && chord.vk == 0x08 {
-        return Ok(Some(String::new())); // Backspace: mode off
-    }
+fn pause_hotkeys(paused: bool) {
+    hook::pause(paused);
+}
+
+/// "control+shift+printscreen" -> "Ctrl+Shift+PrintScreen", or why it can't be a shortcut.
+#[tauri::command]
+fn normalize_keys(app: AppHandle, keys: String) -> Result<String, String> {
     let russian = settings::russian(&app.state::<AppState>().settings());
-    chord.check().map_err(|e| e.message(russian))?;
-    Ok(Some(chord.to_string()))
+    keys::Chord::parse(&keys)
+        .map(|c| c.to_string())
+        .map_err(|e| e.message(russian))
+}
+
+/// A shortcut pressed while one of our own windows has focus. Windows does
+/// not hand those keys to the keyboard hook (a WebView2 window in front
+/// swallows them), so the page catches them and asks for the capture here.
+#[tauri::command]
+fn trigger_mode(app: AppHandle, mode: String) {
+    app.state::<AppState>()
+        .journal
+        .push(format!("{mode} shortcut from an app window"));
+    match mode.as_str() {
+        "edit" => spawn_capture(app, "page", "edit"),
+        "quick" => spawn_capture(app, "page", "quick"),
+        "text" => spawn_capture(app, "page", "text"),
+        "instant" => spawn_instant(app, "page"),
+        "window" => spawn_window(app, "page"),
+        _ => {}
+    }
 }
 
 fn rebind_hotkey(app: &AppHandle, old: &str, new: &str) -> Result<()> {
@@ -906,18 +938,25 @@ fn register_hotkey_with_fallbacks(app: &AppHandle, preferred: &str) -> Option<St
     None
 }
 
+/// Async on purpose: a synchronous command that builds a window deadlocks on
+/// Windows (the handler holds the event loop the new webview needs).
 #[tauri::command]
-fn open_settings(app: AppHandle) -> Result<(), String> {
+async fn open_settings(app: AppHandle) -> Result<(), String> {
+    show_settings(&app)
+}
+
+fn show_settings(app: &AppHandle) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("settings") {
         let _ = w.show();
         let _ = w.set_focus();
         return Ok(());
     }
-    WebviewWindowBuilder::new(&app, "settings", WebviewUrl::App("settings.html".into()))
-        .title(tr(&app, "Voidshot — Settings", "Voidshot — Настройки"))
+    WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
+        .title(tr(app, "Voidshot — Settings", "Voidshot — Настройки"))
         .inner_size(560.0, 960.0)
         .min_inner_size(520.0, 560.0)
         .resizable(true)
+        .test_port()
         .build()
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -960,7 +999,7 @@ fn build_tray(app: &AppHandle) -> Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "capture" => spawn_capture(app.clone(), "menu", "edit"),
             "settings" => {
-                let _ = open_settings(app.clone());
+                let _ = show_settings(app);
             }
             "diagnostics" => {
                 if let Err(e) = copy_diagnostics(app.clone()) {
@@ -1055,7 +1094,9 @@ pub fn run() {
             get_settings,
             ui_language,
             set_settings,
-            record_keys,
+            pause_hotkeys,
+            normalize_keys,
+            trigger_mode,
             open_settings,
             reveal_path,
         ])

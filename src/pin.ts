@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listenForModeKeys } from "./pagekeys";
+import type { ModeKeys, Settings } from "./types";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { loadLanguage, t, translateDom } from "./i18n";
 
@@ -42,12 +44,20 @@ document.body.addEventListener("dblclick", () => {
   void invoke("copy_pin");
 });
 
+// Capture shortcuts pressed while a pin is in front never reach the global
+// hook; answer them here.
+let modeKeys: ModeKeys | null = null;
+void invoke<Settings>("get_settings")
+  .then((s) => (modeKeys = s.keys))
+  .catch(() => {});
+listenForModeKeys(() => modeKeys);
+
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     void invoke("close_pin");
     return;
   }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+  if ((e.ctrlKey || e.metaKey) && e.code === "KeyC") {
     e.preventDefault();
     void invoke("copy_pin");
   }
