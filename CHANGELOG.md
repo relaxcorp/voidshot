@@ -14,6 +14,7 @@
 - Copy text reads mixed Russian/English correctly (two OCR passes merged word by word)
 - Settings redesigned: capture modes up front, plain rows, changes save instantly
 - Russian interface; follows the Windows language by default, switchable in Settings
+- Toolbar sits under the selection (above it near the screen edge, inside only when neither fits) and stays on that monitor
 
 ## 0.1.0
 
