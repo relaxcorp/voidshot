@@ -489,6 +489,10 @@ export class Editor {
   get selectionRect(): Rect | null {
     return this.selection;
   }
+  /** Monitors in canvas pixels; empty if the backend could not list them. */
+  get monitorRects(): Rect[] {
+    return this.geometry.monitors ?? [];
+  }
 
   // -------------------------------------------------------------------------
   // export

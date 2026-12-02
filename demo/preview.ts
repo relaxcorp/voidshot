@@ -172,6 +172,8 @@ async function boot(): Promise<void> {
 
   e.requestRender();
 
+  // Lets the render scripts set up a selection directly.
+  (window as unknown as { __editor: unknown }).__editor = editor;
   (window as unknown as { __ready: boolean }).__ready = true;
 }
 
