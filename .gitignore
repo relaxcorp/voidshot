@@ -11,3 +11,6 @@ src-tauri/gen/schemas/
 # Generated icon set — regenerate with `npm run icon`
 src-tauri/icons/android/
 src-tauri/icons/ios/
+
+# local scratch (render scripts, screenshots)
+/_*
