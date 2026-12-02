@@ -62,6 +62,9 @@ enum Verdict {
     Keep,
     /// Clearly Latin text: take the Latin pass.
     Swap,
+    /// "З." where the Latin pass saw "3."; only trusted at the start of a line,
+    /// where list numbers live.
+    Number,
     /// Cyrillic look-alikes that spell the Latin word. Real Russian words can
     /// do that too ("Текст" vs "TeKCT"), so these only swap next to Latin text.
     Twin,
@@ -96,11 +99,18 @@ fn verdict(primary: &str, latin: &str) -> Verdict {
     // "З." for "3.", "б" for "6": digits read as Cyrillic letters.
     let latin_numeric = latin.chars().any(|c| c.is_ascii_digit())
         && !latin.chars().any(|c| c.is_ascii_alphabetic());
+    // Only list numbers: a bare "в" or "Б" reads as "3" or "6" in the Latin
+    // pass too, and those are real Russian words.
     if latin_numeric
+        && is_numbering(latin)
+        && (primary.ends_with('.') || primary.ends_with(')'))
         && !primary.chars().any(|c| c.is_ascii_digit())
         && primary.chars().count() == latin.chars().count()
     {
-        return Verdict::Swap;
+        return Verdict::Number;
+    }
+    if latin_numeric {
+        return Verdict::Keep;
     }
     let has_cyr = primary.chars().any(is_cyrillic);
     // Any Latin letter in the primary pass means this was Latin text, and the
@@ -181,6 +191,11 @@ pub fn merge(primary: &Lines, latin: Option<&Lines>) -> String {
                 (hits, joined, v)
             })
             .collect();
+        for (k, p) in plan.iter_mut().enumerate() {
+            if p.2 == Verdict::Number {
+                p.2 = if k == 0 { Verdict::Swap } else { Verdict::Keep };
+            }
+        }
 
         // Look-alike words join a neighbouring Latin run ("сору diagnostics").
         loop {
@@ -330,6 +345,13 @@ mod tests {
         let ru = vec![vec![w("package.json", 0.0, 0.0, 90.0)]];
         let en = vec![vec![w("package.", 0.0, 0.0, 60.0), w("json", 61.0, 0.0, 29.0)]];
         assert_eq!(merge(&ru, Some(&en)), "package.json");
+    }
+
+    #[test]
+    fn single_letters_are_not_digits() {
+        let ru = vec![vec![w("лежит", 0.0, 0.0, 40.0), w("в", 44.0, 0.0, 8.0), w("план", 56.0, 0.0, 30.0), w("Б.", 90.0, 0.0, 12.0)]];
+        let en = vec![vec![w("nem•1T", 0.0, 0.0, 40.0), w("3", 44.0, 0.0, 8.0), w("nnaH", 56.0, 0.0, 30.0), w("6.", 90.0, 0.0, 12.0)]];
+        assert_eq!(merge(&ru, Some(&en)), "лежит в план Б.");
     }
 
     #[test]
