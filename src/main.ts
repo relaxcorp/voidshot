@@ -72,25 +72,28 @@ function bindHotkeys(): void {
       editor.run("cancel");
       return;
     }
-    if (mod && e.key.toLowerCase() === "z") {
+    // Match on the physical key (e.code), not the character: with a Russian or
+    // any other non-Latin layout active, e.key for Ctrl+Z is "я" and none of
+    // these would ever fire.
+    if (mod && e.code === "KeyZ") {
       e.preventDefault();
       if (e.shiftKey) editor.redo();
       else editor.undo();
       toolbar?.sync();
       return;
     }
-    if (mod && e.key.toLowerCase() === "y") {
+    if (mod && e.code === "KeyY") {
       e.preventDefault();
       editor.redo();
       toolbar?.sync();
       return;
     }
-    if (mod && e.key.toLowerCase() === "s") {
+    if (mod && e.code === "KeyS") {
       e.preventDefault();
       editor.run(e.shiftKey ? "save_as" : "save");
       return;
     }
-    if (mod && e.key.toLowerCase() === "c") {
+    if (mod && e.code === "KeyC") {
       e.preventDefault();
       editor.run("copy");
       return;
@@ -103,19 +106,19 @@ function bindHotkeys(): void {
 
     // Single-key tool switches, only when no modifier is held.
     if (mod || e.altKey) return;
-    const byKey: Record<string, ToolId> = {
-      v: "select",
-      b: "redact",
-      r: "rect",
-      e: "ellipse",
-      a: "arrow",
-      l: "line",
-      p: "pen",
-      h: "highlight",
-      t: "text",
-      n: "counter",
+    const byCode: Record<string, ToolId> = {
+      KeyV: "select",
+      KeyB: "redact",
+      KeyR: "rect",
+      KeyE: "ellipse",
+      KeyA: "arrow",
+      KeyL: "line",
+      KeyP: "pen",
+      KeyH: "highlight",
+      KeyT: "text",
+      KeyN: "counter",
     };
-    const tool = byKey[e.key.toLowerCase()];
+    const tool = byCode[e.code];
     if (tool) {
       e.preventDefault();
       editor.tool = tool;
