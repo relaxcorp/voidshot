@@ -6,6 +6,8 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, mkdirSync } from "node:fs";
 
 const OUT = "e2e-out";
+// A hung step must fail the run, not sit until the job timeout.
+setTimeout(() => { console.log("FAIL  whole run took over 4 minutes"); process.exit(2); }, 240000).unref();
 mkdirSync(OUT, { recursive: true });
 const SETTINGS = `${process.env.APPDATA}\\com.voidshot.desktop\\settings.json`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -50,6 +52,7 @@ await cancelCapture();
 await sleep(800);
 
 await overlay.evaluate(() => window.__TAURI_INTERNALS__.invoke("open_settings"));
+console.log("settings window requested");
 const sp = await find((p) => p.url().includes("settings.html"));
 if (!sp) throw new Error("settings page not found");
 sp.on("console", (m) => console.log("  [settings]", m.text()));

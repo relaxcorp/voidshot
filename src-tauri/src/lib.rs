@@ -943,15 +943,21 @@ fn register_hotkey_with_fallbacks(app: &AppHandle, preferred: &str) -> Option<St
     None
 }
 
+/// Async on purpose: a synchronous command that builds a window deadlocks on
+/// Windows (the handler holds the event loop the new webview needs).
 #[tauri::command]
-fn open_settings(app: AppHandle) -> Result<(), String> {
+async fn open_settings(app: AppHandle) -> Result<(), String> {
+    show_settings(&app)
+}
+
+fn show_settings(app: &AppHandle) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("settings") {
         let _ = w.show();
         let _ = w.set_focus();
         return Ok(());
     }
-    WebviewWindowBuilder::new(&app, "settings", WebviewUrl::App("settings.html".into()))
-        .title(tr(&app, "Voidshot — Settings", "Voidshot — Настройки"))
+    WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
+        .title(tr(app, "Voidshot — Settings", "Voidshot — Настройки"))
         .inner_size(560.0, 960.0)
         .min_inner_size(520.0, 560.0)
         .resizable(true)
@@ -998,7 +1004,7 @@ fn build_tray(app: &AppHandle) -> Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "capture" => spawn_capture(app.clone(), "menu", "edit"),
             "settings" => {
-                let _ = open_settings(app.clone());
+                let _ = show_settings(app);
             }
             "diagnostics" => {
                 if let Err(e) = copy_diagnostics(app.clone()) {

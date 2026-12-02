@@ -42,6 +42,7 @@ jobs:
           Write-Error "WebView2 debugging port never opened"
 
       - name: Shortcut tests
+        timeout-minutes: 6
         run: |
           npm i --no-save playwright-core@1
           node tests/e2e/keys.mjs
