@@ -656,7 +656,7 @@ fn refit_overlay(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<(u
 }
 
 #[tauri::command]
-fn copy_diagnostics(app: AppHandle) -> Result<(), String> {
+fn copy_diagnostics(app: AppHandle) -> Result<String, String> {
     let state = app.state::<AppState>();
     let mut settings = state.settings().clone();
     // The folder path usually contains the Windows user name.
@@ -686,7 +686,8 @@ fn copy_diagnostics(app: AppHandle) -> Result<(), String> {
     text += &state.journal.dump();
 
     let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-    cb.set_text(text).map_err(|e| e.to_string())
+    cb.set_text(text.clone()).map_err(|e| e.to_string())?;
+    Ok(text)
 }
 
 #[tauri::command]
