@@ -99,6 +99,25 @@ fn tauri_virtual_rect(app: &AppHandle) -> Result<(i32, i32, u32, u32)> {
     ))
 }
 
+/// End-to-end tests (tests/e2e) drive the pages over CDP. All webviews share
+/// one browser process, so every window gets the same arguments; the defaults
+/// are the ones Tauri would pass on its own.
+trait TestPort {
+    fn test_port(self) -> Self;
+}
+
+impl<R: tauri::Runtime, M: Manager<R>> TestPort for WebviewWindowBuilder<'_, R, M> {
+    fn test_port(self) -> Self {
+        match std::env::var("VOIDSHOT_CDP_PORT") {
+            Ok(port) if port.parse::<u16>().is_ok() => self.additional_browser_args(&format!(
+                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+                 --remote-debugging-port={port}"
+            )),
+            _ => self,
+        }
+    }
+}
+
 /// Build the overlay window (hidden). Created once at startup and reused for
 /// every capture, so the hotkey never pays the WebView2 cold-start cost — that
 /// was the bulk of the old press-to-overlay delay.
@@ -115,6 +134,7 @@ fn build_overlay_window(app: &AppHandle) -> Result<WebviewWindow> {
         .minimizable(false)
         .visible(false)
         .focused(false)
+        .test_port()
         .build()
         .context("build overlay window")
 }
@@ -659,8 +679,9 @@ fn copy_diagnostics(app: AppHandle) -> Result<(), String> {
         );
     }
     text += &format!(
-        "settings {}\n\n",
-        serde_json::to_string(&settings).unwrap_or_default()
+        "settings {}\n{}\n\n",
+        serde_json::to_string(&settings).unwrap_or_default(),
+        hook::stats()
     );
     text += &state.journal.dump();
 
@@ -717,6 +738,7 @@ fn spawn_pin(
         .resizable(true)
         .inner_size(logical_w, logical_h)
         .visible(true)
+        .test_port()
         .build()
         .context("build pin window")?;
 
@@ -853,7 +875,22 @@ async fn record_keys(app: AppHandle) -> Result<Option<String>, String> {
         tauri::async_runtime::spawn_blocking(|| hook::record(std::time::Duration::from_secs(15)))
             .await
             .map_err(|e| e.to_string())?;
-    let Some(chord) = chord else { return Ok(None) };
+    let journal = &app.state::<AppState>().journal;
+    let chord = match chord {
+        None => {
+            journal.push(format!(
+                "shortcut: nothing pressed in 15 s; {}",
+                hook::stats()
+            ));
+            return Ok(None);
+        }
+        Some(None) => {
+            journal.push("shortcut: Esc");
+            return Ok(None);
+        }
+        Some(Some(c)) => c,
+    };
+    journal.push(format!("shortcut: got {chord}"));
     let bare = !(chord.ctrl || chord.shift || chord.alt || chord.win);
     if bare && chord.vk == 0x08 {
         return Ok(Some(String::new())); // Backspace: mode off
@@ -918,6 +955,7 @@ fn open_settings(app: AppHandle) -> Result<(), String> {
         .inner_size(560.0, 960.0)
         .min_inner_size(520.0, 560.0)
         .resizable(true)
+        .test_port()
         .build()
         .map_err(|e| e.to_string())?;
     Ok(())

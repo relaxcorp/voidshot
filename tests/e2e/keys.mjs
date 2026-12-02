@@ -95,6 +95,11 @@ await sleep(2500);
 check("old Ctrl+Shift+PrintScreen no longer captures", (await status()) === "", JSON.stringify(await status()));
 await cancelCapture();
 
+await overlay.evaluate(() => window.__TAURI_INTERNALS__.invoke("copy_diagnostics")).catch((e) => console.log("diag:", e));
+try {
+  console.log("\n--- diagnostics ---\n" + execFileSync("powershell", ["-NoProfile", "-Command", "Get-Clipboard -Raw"], { encoding: "utf8" }));
+} catch (e) { console.log("clipboard:", e.message); }
+
 console.log(failed ? `\n${failed} FAILED` : "\nall passed");
 await browser.close().catch(() => {});
 process.exit(failed ? 1 : 0);

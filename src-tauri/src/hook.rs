@@ -80,19 +80,41 @@ mod win {
     static RECORDING: AtomicBool = AtomicBool::new(false);
     static RECORDER: Mutex<Option<Sender<Option<Chord>>>> = Mutex::new(None);
 
-    /// Wait for the user to press a combination. `None` = Esc or timeout.
-    pub fn record(timeout: Duration) -> Option<Chord> {
+    /// Wait for the user to press a combination. Outer `None` = nothing came
+    /// in time, inner `None` = Esc.
+    pub fn record(timeout: Duration) -> Option<Option<Chord>> {
         let (tx, rx) = mpsc::channel();
         if let Ok(mut r) = RECORDER.lock() {
             *r = Some(tx);
         }
         RECORDING.store(true, Ordering::SeqCst);
-        let got = rx.recv_timeout(timeout).ok().flatten();
+        let got = rx.recv_timeout(timeout).ok();
         RECORDING.store(false, Ordering::SeqCst);
         if let Ok(mut r) = RECORDER.lock() {
             *r = None;
         }
         got
+    }
+
+    static INSTALLED: AtomicBool = AtomicBool::new(false);
+    static KEYDOWNS: AtomicU64 = AtomicU64::new(0);
+
+    /// One line for "Copy diagnostics": is the hook alive and seeing keys.
+    pub fn stats() -> String {
+        let bound = BINDINGS
+            .read()
+            .map(|b| {
+                b.iter()
+                    .map(|(c, _)| c.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default();
+        format!(
+            "hook installed={} keydowns={} keys=[{bound}]",
+            INSTALLED.load(Ordering::Relaxed),
+            KEYDOWNS.load(Ordering::Relaxed)
+        )
     }
 
     fn down(vk: VIRTUAL_KEY) -> bool {
@@ -156,6 +178,9 @@ mod win {
             let vk = (*(lparam.0 as *const KBDLLHOOKSTRUCT)).vkCode;
             let key_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
             let key_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+            if key_down {
+                KEYDOWNS.fetch_add(1, Ordering::Relaxed);
+            }
 
             if key_up
                 && vk != 0
@@ -229,6 +254,7 @@ mod win {
                 }
             };
             let _ = hook; // kept alive for the life of the thread (= the app)
+            INSTALLED.store(true, Ordering::Relaxed);
 
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -288,7 +314,7 @@ mod win {
 
 #[cfg(windows)]
 pub use win::{
-    clear_autostart, free_printscreen_key, install, record, set_autostart, set_bindings,
+    clear_autostart, free_printscreen_key, install, record, set_autostart, set_bindings, stats,
 };
 
 // ---------------------------------------------------------------- non-Windows
@@ -301,8 +327,13 @@ pub fn install(_trigger: Box<dyn Fn(crate::keys::Mode) + Send + Sync>) {}
 pub fn set_bindings(_list: Vec<(crate::keys::Chord, crate::keys::Mode)>) {}
 
 #[cfg(not(windows))]
-pub fn record(_timeout: std::time::Duration) -> Option<crate::keys::Chord> {
+pub fn record(_timeout: std::time::Duration) -> Option<Option<crate::keys::Chord>> {
     None
+}
+
+#[cfg(not(windows))]
+pub fn stats() -> String {
+    "hook: not on this platform".into()
 }
 
 #[cfg(not(windows))]

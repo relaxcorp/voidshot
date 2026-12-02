@@ -33,11 +33,12 @@ jobs:
       - name: Start Voidshot with WebView2 debugging
         shell: pwsh
         run: |
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"
+          $env:VOIDSHOT_CDP_PORT = "9222"
           Start-Process -FilePath "src-tauri\target\release\voidshot.exe"
           for ($i = 0; $i -lt 60; $i++) {
             try { Invoke-RestMethod http://127.0.0.1:9222/json/version | Out-Null; Write-Host "CDP up"; exit 0 } catch { Start-Sleep 1 }
           }
+          Get-Process voidshot, msedgewebview2 -ErrorAction SilentlyContinue | Format-Table Id, ProcessName, StartTime
           Write-Error "WebView2 debugging port never opened"
 
       - name: Shortcut tests
