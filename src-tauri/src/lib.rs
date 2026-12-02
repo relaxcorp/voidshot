@@ -5,6 +5,7 @@ mod hook;
 mod imageio;
 mod ocr;
 mod settings;
+mod textmerge;
 
 use anyhow::{anyhow, Context, Result};
 use base64::Engine;

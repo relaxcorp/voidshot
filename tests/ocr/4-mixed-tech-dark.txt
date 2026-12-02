@@ -1,0 +1,5 @@
+Ошибка при сборке: npm ERR! code ENOENT в файле package.json
+Репозиторий: https://github.com/relaxcorp/voidshot
+Запусти cargo build --release и пришли лог из target/release
+Сервер отвечает 502 Bad Gateway после деплоя на Ubuntu 24.04
+Поставь Node 20 LTS, потом открой Settings → Privacy и выключи Telemetry.
