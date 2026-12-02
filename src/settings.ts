@@ -16,6 +16,7 @@ const copyOnSave = $<HTMLInputElement>("copy_on_save");
 const quickSave = $<HTMLInputElement>("quick_save");
 const showMagnifier = $<HTMLInputElement>("show_magnifier");
 const autostart = $<HTMLInputElement>("autostart");
+const runAsAdmin = $<HTMLInputElement>("run_as_admin");
 const savedFlag = $<HTMLSpanElement>("saved");
 
 /** Translate a KeyboardEvent into Tauri's accelerator syntax. */
@@ -82,6 +83,7 @@ async function load(): Promise<void> {
   quickSave.checked = s.quick_save;
   showMagnifier.checked = s.show_magnifier;
   autostart.checked = s.autostart;
+  runAsAdmin.checked = s.run_as_admin;
   qualityField.hidden = format.value !== "jpg";
 }
 
@@ -97,14 +99,17 @@ $<HTMLButtonElement>("save").addEventListener("click", async () => {
     redact_padding: Number(redactPadding.value) || 0,
     show_magnifier: showMagnifier.checked,
     autostart: autostart.checked,
+    run_as_admin: runAsAdmin.checked,
     schema: loaded?.schema ?? 1,
   };
   try {
     await invoke("set_settings", { new: next });
+    loaded = next;
     savedFlag.textContent = "Saved";
     savedFlag.classList.add("visible");
     window.setTimeout(() => savedFlag.classList.remove("visible"), 1800);
   } catch (e) {
+    if (runAsAdmin.checked && !loaded?.run_as_admin) runAsAdmin.checked = false;
     savedFlag.textContent = String(e);
     savedFlag.classList.add("visible");
   }

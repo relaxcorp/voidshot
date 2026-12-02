@@ -28,6 +28,10 @@ pub struct Settings {
     /// Launch with Windows (writes an HKCU Run entry).
     #[serde(default = "default_true")]
     pub autostart: bool,
+    /// Run elevated so PrintScreen also works over admin windows. Windows asks
+    /// for permission on every start, hence off by default.
+    #[serde(default)]
+    pub run_as_admin: bool,
     /// Settings format revision. Files written before this field existed load
     /// as 0 and get migrated once in `load`.
     #[serde(default)]
@@ -53,6 +57,7 @@ impl Default for Settings {
             redact_padding: 2,
             show_magnifier: true,
             autostart: true,
+            run_as_admin: false,
             schema: SCHEMA,
         }
     }

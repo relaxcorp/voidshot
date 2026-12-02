@@ -1,5 +1,6 @@
 mod capture;
 mod diag;
+mod elevation;
 mod hook;
 mod imageio;
 mod ocr;
@@ -673,6 +674,16 @@ fn set_settings(
         rebind_hotkey(&app, &old_hotkey, &new.hotkey).map_err(|e| e.to_string())?;
     }
 
+    let wants_elevation =
+        new.run_as_admin && !state.settings().run_as_admin && !elevation::is_elevated();
+    if wants_elevation {
+        // Ask Windows first: if the user says no there is nothing to restart
+        // into, so the option must not stay on and prompt again next start.
+        if !elevation::relaunch_elevated() {
+            return Err("Administrator rights were not granted".into());
+        }
+    }
+
     #[cfg(windows)]
     {
         let old_auto = state.settings().autostart;
@@ -688,7 +699,17 @@ fn set_settings(
     }
 
     *state.settings() = new.clone();
-    settings::save(&app, &new).map_err(|e| e.to_string())
+    settings::save(&app, &new).map_err(|e| e.to_string())?;
+
+    if wants_elevation {
+        // The elevated copy is already starting; give the settings page a
+        // moment to show "Saved", then make room for it.
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            std::process::exit(0);
+        });
+    }
+    Ok(())
 }
 
 fn rebind_hotkey(app: &AppHandle, old: &str, new: &str) -> Result<()> {
@@ -881,6 +902,17 @@ pub fn run() {
             let handle = app.handle().clone();
 
             let mut loaded = settings::load(&handle);
+
+            // Hand over to an elevated copy before registering any hotkey, so
+            // the two instances never fight over PrintScreen. If the user
+            // declines, carry on with normal rights.
+            if loaded.run_as_admin
+                && !elevation::was_relaunched()
+                && !elevation::is_elevated()
+                && elevation::relaunch_elevated()
+            {
+                std::process::exit(0);
+            }
 
             match register_hotkey_with_fallbacks(&handle, &loaded.hotkey) {
                 Some(active) if active != loaded.hotkey => {
