@@ -37,11 +37,14 @@ fn latin_twin(c: char) -> Option<char> {
     Some(match c {
         'а' => 'a',
         'в' => 'b',
+        'г' => 'r',
         'е' => 'e',
+        'и' => 'u',
         'к' => 'k',
         'м' => 'm',
         'н' => 'h',
         'о' => 'o',
+        'п' => 'n',
         'р' => 'p',
         'с' => 'c',
         'т' => 't',
@@ -73,9 +76,31 @@ fn natural_case(word: &str) -> bool {
         || letters.iter().all(|c| c.is_ascii_uppercase())
 }
 
+/// Real Russian words made only of look-alike letters. Next to an English
+/// word they would otherwise be "fixed" into Latin ("на" -> "Ha").
+const RUSSIAN_TWINS: &[&str] = &[
+    "а", "в", "к", "о", "с", "у", "и", "на", "не", "но", "он", "ну", "во", "ко", "со", "то",
+    "от", "по", "ох", "ах", "её", "ее", "как", "кто", "нет", "мне", "вот", "тот", "уже", "или",
+    "при", "про", "под", "над", "раз", "еще", "ещё", "где", "его", "нас", "вас", "них",
+];
+
 fn verdict(primary: &str, latin: &str) -> Verdict {
-    if latin.is_empty() || !latin.is_ascii() || !latin.chars().any(|c| c.is_ascii_alphanumeric()) {
+    // Quotes and dashes around a word are often non-ASCII; the letters are
+    // what has to be Latin.
+    let latin_ok = !latin.is_empty()
+        && latin.chars().all(|c| !c.is_alphabetic() || c.is_ascii_alphabetic())
+        && latin.chars().any(|c| c.is_ascii_alphanumeric());
+    if !latin_ok {
         return Verdict::Keep;
+    }
+    // "З." for "3.", "б" for "6": digits read as Cyrillic letters.
+    let latin_numeric = latin.chars().any(|c| c.is_ascii_digit())
+        && !latin.chars().any(|c| c.is_ascii_alphabetic());
+    if latin_numeric
+        && !primary.chars().any(|c| c.is_ascii_digit())
+        && primary.chars().count() == latin.chars().count()
+    {
+        return Verdict::Swap;
     }
     let has_cyr = primary.chars().any(is_cyrillic);
     // Any Latin letter in the primary pass means this was Latin text, and the
@@ -93,6 +118,14 @@ fn verdict(primary: &str, latin: &str) -> Verdict {
         };
     }
     if !latin.split(' ').all(natural_case) {
+        return Verdict::Keep;
+    }
+    let bare: String = primary
+        .chars()
+        .filter(|c| c.is_alphabetic())
+        .flat_map(|c| c.to_lowercase())
+        .collect();
+    if RUSSIAN_TWINS.contains(&bare.as_str()) {
         return Verdict::Keep;
     }
     let twin: Option<String> = primary
@@ -133,11 +166,17 @@ pub fn merge(primary: &Lines, latin: Option<&Lines>) -> String {
                     .filter(|&i| !used[i] && overlap(w, flat[i]) >= 0.5)
                     .collect();
                 hits.sort_by(|&a, &b| flat[a].x.total_cmp(&flat[b].x));
-                let joined = hits
-                    .iter()
-                    .map(|&i| flat[i].text.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                let mut joined = String::new();
+                for (n, &i) in hits.iter().enumerate() {
+                    if n > 0 {
+                        let prev = flat[hits[n - 1]];
+                        // "package." + "json" read as two words with no gap.
+                        if flat[i].x - (prev.x + prev.w) > prev.h * 0.25 {
+                            joined.push(' ');
+                        }
+                    }
+                    joined.push_str(&flat[i].text);
+                }
                 let v = verdict(&w.text, &joined);
                 (hits, joined, v)
             })
@@ -254,6 +293,43 @@ mod tests {
         let ru = vec![vec![w("сору", 0.0, 0.0, 34.0), w("diagnostics", 40.0, 0.0, 80.0)]];
         let en = vec![vec![w("copy", 0.0, 0.0, 34.0), w("diagnostics", 40.0, 0.0, 80.0)]];
         assert_eq!(merge(&ru, Some(&en)), "copy diagnostics");
+    }
+
+    #[test]
+    fn short_russian_words_next_to_latin_stay_russian() {
+        let ru = vec![vec![
+            w("Alt+PrintScreen", 0.0, 0.0, 100.0),
+            w("на", 104.0, 0.0, 16.0),
+            w("любом", 124.0, 0.0, 40.0),
+        ]];
+        let en = vec![vec![
+            w("Alt+PrintScreen", 0.0, 0.0, 100.0),
+            w("Ha", 104.0, 0.0, 16.0),
+            w("Ju060M", 124.0, 0.0, 40.0),
+        ]];
+        assert_eq!(merge(&ru, Some(&en)), "Alt+PrintScreen на любом");
+    }
+
+    #[test]
+    fn quoted_and_numeric_fixes() {
+        let ru = vec![vec![
+            w("З.", 0.0, 0.0, 12.0),
+            w("«Сору", 20.0, 0.0, 40.0),
+            w("diagnostics»", 64.0, 0.0, 80.0),
+        ]];
+        let en = vec![vec![
+            w("3.", 0.0, 0.0, 12.0),
+            w("«Copy", 20.0, 0.0, 40.0),
+            w("diagnostics»", 64.0, 0.0, 80.0),
+        ]];
+        assert_eq!(merge(&ru, Some(&en)), "3. «Copy diagnostics»");
+    }
+
+    #[test]
+    fn touching_latin_pieces_are_glued() {
+        let ru = vec![vec![w("package.json", 0.0, 0.0, 90.0)]];
+        let en = vec![vec![w("package.", 0.0, 0.0, 60.0), w("json", 61.0, 0.0, 29.0)]];
+        assert_eq!(merge(&ru, Some(&en)), "package.json");
     }
 
     #[test]
