@@ -65,8 +65,12 @@ quality.addEventListener("input", () => {
   qualityVal.textContent = quality.value;
 });
 
+// Fields this window has no control for ride along untouched on save.
+let loaded: Settings | null = null;
+
 async function load(): Promise<void> {
   const s = await invoke<Settings>("get_settings");
+  loaded = s;
   hotkey.value = s.hotkey;
   saveDir.value = s.save_dir;
   format.value = s.format === "jpg" || s.format === "jpeg" ? "jpg" : "png";
@@ -93,6 +97,7 @@ $<HTMLButtonElement>("save").addEventListener("click", async () => {
     redact_padding: Number(redactPadding.value) || 0,
     show_magnifier: showMagnifier.checked,
     autostart: autostart.checked,
+    schema: loaded?.schema ?? 1,
   };
   try {
     await invoke("set_settings", { new: next });

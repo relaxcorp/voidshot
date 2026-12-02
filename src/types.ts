@@ -47,6 +47,7 @@ export interface Settings {
   redact_padding: number;
   show_magnifier: boolean;
   autostart: boolean;
+  schema: number;
 }
 
 export interface MonitorRect {

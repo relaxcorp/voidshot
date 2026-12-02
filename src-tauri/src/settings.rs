@@ -28,7 +28,13 @@ pub struct Settings {
     /// Launch with Windows (writes an HKCU Run entry).
     #[serde(default = "default_true")]
     pub autostart: bool,
+    /// Settings format revision. Files written before this field existed load
+    /// as 0 and get migrated once in `load`.
+    #[serde(default)]
+    pub schema: u32,
 }
+
+const SCHEMA: u32 = 1;
 
 fn default_true() -> bool {
     true
@@ -42,11 +48,12 @@ impl Default for Settings {
             format: "png".into(),
             jpeg_quality: 92,
             copy_on_save: true,
-            quick_save: false,
+            quick_save: true,
             redact_style: "blur".into(),
             redact_padding: 2,
             show_magnifier: true,
             autostart: true,
+            schema: SCHEMA,
         }
     }
 }
@@ -78,7 +85,15 @@ pub fn load(app: &AppHandle) -> Settings {
         return Settings::default();
     };
     // A corrupt or half-written settings file must never block startup.
-    serde_json::from_str(&raw).unwrap_or_default()
+    let mut s: Settings = serde_json::from_str(&raw).unwrap_or_default();
+    if s.schema < 1 {
+        // Save used to open a dialog by default. It now writes straight to the
+        // folder (Save as still asks), so flip existing installs over once.
+        s.quick_save = true;
+        s.schema = SCHEMA;
+        let _ = save(app, &s);
+    }
+    s
 }
 
 pub fn save(app: &AppHandle, settings: &Settings) -> Result<()> {
