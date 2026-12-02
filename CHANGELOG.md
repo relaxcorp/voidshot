@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.2
+
+- Fixed: changing a mode shortcut in Settings did nothing. Windows does not pass keys to the global keyboard hook while the app's own window is in front, so Settings now reads the keys itself
+- Capture shortcuts also work while Settings or a pinned shot is in front
+- The keyboard hook is re-installed every few seconds in case Windows drops it
+- Keys from on-screen keyboards, remote desktop and macro tools are recognised when recording a shortcut
+- Pin: Ctrl+C works with any keyboard layout
+- Settings: shortcut labels line up with their descriptions
+- Tray > Copy diagnostics includes the keyboard hook state
+
 ## 0.2.1
 
 - Capture mode shortcuts can be changed in Settings: click one, press new keys. Backspace turns a mode off
