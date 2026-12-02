@@ -47,6 +47,7 @@ export interface Settings {
   redact_padding: number;
   show_magnifier: boolean;
   autostart: boolean;
+  run_as_admin: boolean;
   schema: number;
 }
 

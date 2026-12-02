@@ -116,6 +116,7 @@ async function boot(): Promise<void> {
     redact_padding: 2,
     show_magnifier: true,
     autostart: true,
+    run_as_admin: false,
     schema: 1,
   };
 
