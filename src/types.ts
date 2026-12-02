@@ -7,6 +7,9 @@ export interface Point {
   y: number;
 }
 
+/** "quick" copies the region as soon as it is selected, "text" copies the text in it. */
+export type CaptureMode = "edit" | "quick" | "text";
+
 export type ToolId =
   | "select"
   | "redact"

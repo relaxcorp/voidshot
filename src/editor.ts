@@ -4,6 +4,7 @@ import {
   clampRect,
   normalizeRect,
   pointInRect,
+  type CaptureMode,
   type DesktopGeometry,
   type Point,
   type Rect,
@@ -54,6 +55,7 @@ export class Editor {
   private counter = 1;
   private frameQueued = false;
 
+  mode: CaptureMode = "edit";
   tool: ToolId = "select";
   color = "#ff3b30";
   strokeWidth = 4;
@@ -249,8 +251,12 @@ export class Editor {
       }
       this.phase = "edit";
       this.tool = "select";
-      this.host.onStatus("Drag to adjust · pick a tool · Enter to copy");
       this.requestRender();
+      if (this.mode !== "edit") {
+        this.run(this.mode === "text" ? "ocr" : "copy");
+        return;
+      }
+      this.host.onStatus("Drag to adjust · pick a tool · Enter to copy");
       return;
     }
 

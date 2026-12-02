@@ -82,10 +82,19 @@ pub fn recognize(img: &RgbaImage) -> Result<String> {
         .join()
         .map_err(|e| anyhow!("recognize await: {e}"))?;
 
-    let text = result
-        .Text()
-        .map_err(|e| anyhow!("read text: {e}"))?
-        .to_string();
+    // OcrResult::Text glues every line together with spaces; rebuild it line
+    // by line so pasted text keeps its shape.
+    let lines = result.Lines().map_err(|e| anyhow!("read lines: {e}"))?;
+    let count = lines.Size().map_err(|e| anyhow!("read lines: {e}"))?;
+    let mut text = String::new();
+    for i in 0..count {
+        let line = lines.GetAt(i).map_err(|e| anyhow!("read line: {e}"))?;
+        let t = line.Text().map_err(|e| anyhow!("read line: {e}"))?;
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&t.to_string());
+    }
 
     Ok(text)
 }

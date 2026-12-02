@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { Editor, type EditorAction } from "./editor";
-import type { DesktopGeometry, RedactStyle, Settings, ToolId } from "./types";
+import type { CaptureMode, DesktopGeometry, RedactStyle, Settings, ToolId } from "./types";
 import { buildToolbar, type ToolbarHandle } from "./toolbar";
 
 const COLORS = ["#ff3b30", "#ff9f0a", "#ffe14d", "#32d74b", "#4da3ff", "#bf5af2", "#ffffff", "#101418"];
@@ -104,7 +104,7 @@ function bindHotkeys(): void {
     }
     if (mod && e.code === "KeyC") {
       e.preventDefault();
-      editor.run("copy");
+      editor.run(e.shiftKey ? "ocr" : "copy");
       return;
     }
     if (e.key === "Enter") {
@@ -244,7 +244,13 @@ function watchFit(seq: number, g: DesktopGeometry, frame: LoadedFrame, refits: n
  * paint, then reveal the window. The overlay window itself is created once at
  * startup and reused, so this path never pays the WebView2 cold-start cost.
  */
-async function startCapture(): Promise<void> {
+const PROMPTS: Record<CaptureMode, string> = {
+  edit: "Drag to select a region · Esc to cancel",
+  quick: "Drag to copy a region · Esc to cancel",
+  text: "Drag over text to copy it · Esc to cancel",
+};
+
+async function startCapture(mode: CaptureMode = "edit"): Promise<void> {
   const seq = ++captureSeq;
 
   // Tear down the previous capture's editor/toolbar so we never stack rAF loops
@@ -297,17 +303,21 @@ async function startCapture(): Promise<void> {
     // the undo/redo buttons kept the state from the last toolbar click.
     onChange: () => toolbar?.sync(),
   });
+  editor.mode = mode;
 
-  toolbar = buildToolbar(document.getElementById("toolbar") as HTMLDivElement, editor, COLORS, () =>
-    editor?.requestRender(),
-  );
+  // The one-shot modes finish on mouse-up, so a toolbar would only flash.
+  if (mode === "edit") {
+    toolbar = buildToolbar(document.getElementById("toolbar") as HTMLDivElement, editor, COLORS, () =>
+      editor?.requestRender(),
+    );
+  }
 
   // Paint the frozen frame + dim into the canvas now, then reveal the window so
   // it appears fully rendered instead of flashing an empty overlay.
   editor.renderNow();
   void invoke("overlay_ready");
   openedAt = performance.now();
-  setStatus("Drag to select a region · Esc to cancel");
+  setStatus(PROMPTS[mode]);
   watchFit(seq, geometry, frame, refits);
 }
 
@@ -337,8 +347,9 @@ void appWindow.onFocusChanged(({ payload: focused }) => {
 });
 
 // Each PrintScreen stages a new frame in the backend and fires this event.
-void listen("voidshot:capture", () => {
-  void startCapture().catch((e) => {
+void listen<string>("voidshot:capture", (e) => {
+  const mode: CaptureMode = e.payload === "quick" || e.payload === "text" ? e.payload : "edit";
+  void startCapture(mode).catch((e) => {
     setStatus(`Startup failed: ${e}`, "error");
     window.setTimeout(() => void closeOverlay(), 2500);
   });
