@@ -302,10 +302,9 @@ fn instant_capture(app: &AppHandle, source: &str) -> Result<()> {
     let bytes = imageio::encode_for_path(&img, &path, settings.jpeg_quality)?;
     imageio::write_atomic(&path, &bytes)?;
 
-    let _ = app.emit(
-        "voidshot:toast",
-        format!("Full screen copied · saved to {}", path.display()),
-    );
+    // Nothing listens for a toast while the overlay is hidden; the journal is
+    // where a missing full-screen shot gets looked into.
+    state.journal.push(format!("full-screen saved, {}x{}", img.width(), img.height()));
     Ok(())
 }
 
