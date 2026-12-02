@@ -67,12 +67,24 @@ await sleep(600);
 let k1 = await keydowns();
 check("fresh hook sees an injected key", k1 > k0, `keydowns ${k0}->${k1}`);
 
-// 2. Shortcut recording on a hook that has not captured anything yet.
+async function heard(name) {
+  const a = await keydowns();
+  press("K");
+  await sleep(600);
+  const b = await keydowns();
+  check(name, b > a, `keydowns ${a}->${b}`);
+}
+
+// 2. Shortcut recording.
 await invoke("open_settings");
 const sp = await find((p) => p.url().includes("settings.html"));
 if (!sp) throw new Error("settings page not found");
 await sp.waitForSelector(".s-bind");
 await sleep(800);
+await heard("hook hears keys with settings open");
+await sp.click(".s-h");
+await sleep(300);
+await heard("hook hears keys after a click in settings");
 const sel = (mode) => `.s-modes li[data-mode="${mode}"] .s-bind`;
 const label = (mode) => sp.$eval(sel(mode), (e) => `${e.textContent} [${e.className}]`);
 const flash = () => sp.$eval("#saved", (e) => e.textContent);
