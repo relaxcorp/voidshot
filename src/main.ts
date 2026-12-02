@@ -10,6 +10,14 @@ const COLORS = ["#ff3b30", "#ff9f0a", "#ffe14d", "#32d74b", "#4da3ff", "#bf5af2"
 let editor: Editor | null = null;
 let toolbar: ToolbarHandle | null = null;
 let openedAt = 0;
+// Bumped on every capture start and close, so async work from an older capture
+// (a slow frame load, the post-show size checks) knows it is stale.
+let captureSeq = 0;
+
+function closeOverlay(): Promise<unknown> {
+  captureSeq++;
+  return invoke("cancel_capture");
+}
 
 const statusEl = document.getElementById("status") as HTMLDivElement;
 const canvas = document.getElementById("stage") as HTMLCanvasElement;
@@ -31,7 +39,7 @@ function canvasToBase64(c: HTMLCanvasElement): string {
 
 async function handleAction(action: EditorAction, result: HTMLCanvasElement | null): Promise<void> {
   if (action === "cancel") {
-    await invoke("cancel_capture");
+    await closeOverlay();
     return;
   }
   if (!result) return;
@@ -44,7 +52,7 @@ async function handleAction(action: EditorAction, result: HTMLCanvasElement | nu
       const text = await invoke<string>("ocr_region", { image });
       await invoke("copy_text", { text });
       setStatus(`Text copied (${text.length} chars)`);
-      window.setTimeout(() => void invoke("cancel_capture"), 900);
+      window.setTimeout(() => void closeOverlay(), 900);
     } catch (e) {
       setStatus(`OCR failed: ${e}`, "error");
     }
@@ -56,6 +64,7 @@ async function handleAction(action: EditorAction, result: HTMLCanvasElement | nu
       "finish_capture",
       { args: { image, action } },
     );
+    captureSeq++;
     setStatus(res.message);
   } catch (e) {
     setStatus(`Failed: ${e}`, "error");
@@ -141,18 +150,19 @@ const FALLBACK_SETTINGS: Settings = {
   schema: 1,
 };
 
-/**
- * Run one capture: pull the staged frame, (re)build the editor and toolbar,
- * paint, then reveal the window. The overlay window itself is created once at
- * startup and reused — so this path never pays the WebView2 cold-start cost,
- * which was the bulk of the press-to-overlay delay.
- */
+interface LoadedFrame {
+  bytes: ArrayBuffer;
+  path: "protocol" | "ipc";
+  ms: number;
+}
+
 /**
  * Load the frozen frame. Prefer the custom protocol (native, fast); if it does
  * not answer within a short budget, fall back to the invoke IPC command so a
  * capture never silently fails — it just loads slower.
  */
-async function loadFrame(): Promise<ArrayBuffer> {
+async function loadFrame(): Promise<LoadedFrame> {
+  const t0 = performance.now();
   const url =
     (navigator.userAgent.includes("Windows") ? "http://frame.localhost" : "frame://localhost") +
     "/f?t=" +
@@ -162,18 +172,80 @@ async function loadFrame(): Promise<ArrayBuffer> {
     const timer = window.setTimeout(() => ctrl.abort(), 600);
     try {
       const resp = await fetch(url, { signal: ctrl.signal });
-      const buf = await resp.arrayBuffer();
-      if (buf.byteLength === 0) throw new Error("empty frame from protocol");
-      return buf;
+      const bytes = await resp.arrayBuffer();
+      if (bytes.byteLength === 0) throw new Error("empty frame from protocol");
+      return { bytes, path: "protocol", ms: Math.round(performance.now() - t0) };
     } finally {
       window.clearTimeout(timer);
     }
   } catch {
-    return invoke<ArrayBuffer>("frame_pixels");
+    const bytes = await invoke<ArrayBuffer>("frame_pixels");
+    return { bytes, path: "ipc", ms: Math.round(performance.now() - t0) };
   }
 }
 
+function viewportPx(): { w: number; h: number } {
+  return {
+    w: Math.round(window.innerWidth * window.devicePixelRatio),
+    h: Math.round(window.innerHeight * window.devicePixelRatio),
+  };
+}
+
+/** The canvas is stretched over the viewport, so anything else squeezes the shot. */
+function fitsFrame(g: DesktopGeometry): boolean {
+  const v = viewportPx();
+  return Math.abs(v.w - g.pixel_width) <= 2 && Math.abs(v.h - g.pixel_height) <= 2;
+}
+
+function report(stage: string, g: DesktopGeometry, frame: LoadedFrame, refits: number): void {
+  const v = viewportPx();
+  void invoke("overlay_report", {
+    report: {
+      stage,
+      viewport_w: v.w,
+      viewport_h: v.h,
+      dpr: window.devicePixelRatio,
+      frame_w: g.pixel_width,
+      frame_h: g.pixel_height,
+      load_ms: frame.ms,
+      path: frame.path,
+      refits,
+    },
+  }).catch(() => {});
+}
+
+const MAX_REFITS = 3;
+
+/**
+ * Re-check the size a few times once the overlay is visible: a resize that
+ * WebView2 missed while hidden usually lands right after the window is shown.
+ */
+function watchFit(seq: number, g: DesktopGeometry, frame: LoadedFrame, refits: number): void {
+  const at = [60, 200, 500];
+  let i = 0;
+  const check = async () => {
+    if (seq !== captureSeq) return;
+    if (!fitsFrame(g) && refits < MAX_REFITS) {
+      refits++;
+      await invoke("refit_overlay").catch(() => {});
+      if (seq !== captureSeq) return;
+      editor?.requestRender();
+    }
+    i++;
+    if (i < at.length) window.setTimeout(check, at[i] - at[i - 1]);
+    else report("post-show", g, frame, refits);
+  };
+  window.setTimeout(check, at[0]);
+}
+
+/**
+ * Run one capture: pull the staged frame, (re)build the editor and toolbar,
+ * paint, then reveal the window. The overlay window itself is created once at
+ * startup and reused, so this path never pays the WebView2 cold-start cost.
+ */
 async function startCapture(): Promise<void> {
+  const seq = ++captureSeq;
+
   // Tear down the previous capture's editor/toolbar so we never stack rAF loops
   // or leak the old frame bitmap.
   toolbar?.destroy();
@@ -183,22 +255,39 @@ async function startCapture(): Promise<void> {
 
   // Fire all three in parallel — settings, geometry and the frame bytes are
   // independent, so there is no reason to wait for them one after another.
-  const [settings, geometry, raw] = await Promise.all([
+  const [settings, geometry, frame] = await Promise.all([
     invoke<Settings>("get_settings").catch(() => FALLBACK_SETTINGS),
     invoke<DesktopGeometry>("frame_info"),
     loadFrame(),
   ]);
+  // A newer PrintScreen arrived while this one was loading; let it win, or two
+  // editors would end up bound to the same canvas.
+  if (seq !== captureSeq) return;
 
-  const pixels = new Uint8ClampedArray(raw);
+  const pixels = new Uint8ClampedArray(frame.bytes);
   const expected = geometry.pixel_width * geometry.pixel_height * 4;
   if (pixels.byteLength < expected) {
     setStatus("Capture failed — frame is incomplete", "error");
-    await invoke("cancel_capture");
+    await closeOverlay();
     return;
   }
 
+  // Still hidden here, and Chromium throttles timers on hidden pages (down to
+  // once a minute after a long idle), so only awaited invokes in this part.
+  let refits = 0;
+  if (!fitsFrame(geometry)) {
+    refits++;
+    await invoke("refit_overlay").catch(() => {});
+    if (seq !== captureSeq) return;
+  }
+  report("pre-show", geometry, frame, refits);
+
   const imageData = new ImageData(pixels, geometry.pixel_width, geometry.pixel_height);
   const bitmap = await createImageBitmap(imageData);
+  if (seq !== captureSeq) {
+    bitmap.close();
+    return;
+  }
 
   editor = new Editor(canvas, bitmap, geometry, settings, {
     onAction: (action, result) => void handleAction(action, result),
@@ -218,6 +307,7 @@ async function startCapture(): Promise<void> {
   void invoke("overlay_ready");
   openedAt = performance.now();
   setStatus("Drag to select a region · Esc to cancel");
+  watchFit(seq, geometry, frame, refits);
 }
 
 // ---- one-time page setup (the overlay window is long-lived and reused) -------
@@ -228,6 +318,12 @@ bindHotkeys();
 // context menu, so suppress right-click everywhere on it.
 window.addEventListener("contextmenu", (e) => e.preventDefault());
 
+// A late resize (see watchFit) must not leave a stale picture behind.
+window.addEventListener("resize", () => {
+  editor?.requestRender();
+  toolbar?.sync();
+});
+
 const appWindow = getCurrentWindow();
 // If something steals the foreground the frozen screenshot underneath is stale,
 // so close rather than show a lie. The grace period avoids a false close from
@@ -236,14 +332,14 @@ void appWindow.onFocusChanged(({ payload: focused }) => {
   if (focused || !editor) return;
   if (performance.now() - openedAt < 1500) return;
   if (editor.hasSelection) return;
-  void invoke("cancel_capture");
+  void closeOverlay();
 });
 
 // Each PrintScreen stages a new frame in the backend and fires this event.
 void listen("voidshot:capture", () => {
   void startCapture().catch((e) => {
     setStatus(`Startup failed: ${e}`, "error");
-    window.setTimeout(() => void invoke("cancel_capture"), 2500);
+    window.setTimeout(() => void closeOverlay(), 2500);
   });
 });
 

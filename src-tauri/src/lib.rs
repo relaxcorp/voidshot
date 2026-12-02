@@ -1,4 +1,5 @@
 mod capture;
+mod diag;
 mod hook;
 mod imageio;
 mod ocr;
@@ -29,6 +30,11 @@ struct AppState {
     pins: Mutex<HashMap<String, Vec<u8>>>,
     pin_counter: AtomicU32,
     settings: Mutex<Settings>,
+    /// Held for the whole grab, so a held or double-pressed key cannot start a
+    /// second capture while the first is still running.
+    capture_lock: Mutex<()>,
+    capture_seq: AtomicU32,
+    journal: diag::Journal,
 }
 
 impl AppState {
@@ -101,7 +107,18 @@ fn build_overlay_window(app: &AppHandle) -> Result<WebviewWindow> {
 }
 
 /// Grab the screen and hand the frozen frame to the reused overlay editor.
-fn begin_capture(app: &AppHandle) -> Result<()> {
+fn begin_capture(app: &AppHandle, source: &str) -> Result<()> {
+    let state = app.state::<AppState>();
+    let journal = &state.journal;
+    let Ok(_busy) = state.capture_lock.try_lock() else {
+        journal.push(format!(
+            "capture via {source} ignored, one is already running"
+        ));
+        return Ok(());
+    };
+    let seq = state.capture_seq.fetch_add(1, Ordering::Relaxed) + 1;
+    journal.push(format!("#{seq} capture via {source}"));
+
     // The overlay is reused between captures. Make sure it is hidden before we
     // grab, or we would screenshot our own UI.
     if let Some(w) = app.get_webview_window(OVERLAY_LABEL) {
@@ -112,9 +129,19 @@ fn begin_capture(app: &AppHandle) -> Result<()> {
     }
 
     let (vx, vy, vw, vh) = tauri_virtual_rect(app)?;
-    let monitors: Vec<capture::MonitorRect> = app
-        .available_monitors()
-        .unwrap_or_default()
+    let tauri_monitors = app.available_monitors().unwrap_or_default();
+    for m in &tauri_monitors {
+        let (p, sz) = (m.position(), m.size());
+        journal.push(format!(
+            "#{seq} monitor at {},{} {}x{} scale {}",
+            p.x,
+            p.y,
+            sz.width,
+            sz.height,
+            m.scale_factor()
+        ));
+    }
+    let monitors: Vec<capture::MonitorRect> = tauri_monitors
         .iter()
         .map(|m| {
             let p = m.position();
@@ -128,7 +155,13 @@ fn begin_capture(app: &AppHandle) -> Result<()> {
         })
         .collect();
 
+    let started = std::time::Instant::now();
     let mut frame = capture::capture_desktop()?;
+    let grab_ms = started.elapsed().as_millis();
+    for note in &frame.notes {
+        journal.push(format!("#{seq} grabbed {note}"));
+    }
+    let stitched = (frame.pixels.width(), frame.pixels.height());
 
     // Conform the bitmap to the window rect so screen pixels and canvas pixels
     // map 1:1 with no offset.
@@ -137,20 +170,25 @@ fn begin_capture(app: &AppHandle) -> Result<()> {
         // and Lanczos is several times slower for a difference nobody sees on a
         // screenshot. Speed here is the gap between pressing the key and the
         // overlay appearing.
-        frame.pixels = image::imageops::resize(
-            &frame.pixels,
-            vw,
-            vh,
-            image::imageops::FilterType::Triangle,
-        );
+        frame.pixels =
+            image::imageops::resize(&frame.pixels, vw, vh, image::imageops::FilterType::Triangle);
         frame.geometry.pixel_width = vw;
         frame.geometry.pixel_height = vh;
     }
+    journal.push(format!(
+        "#{seq} stitched {}x{}, desktop {vx},{vy} {vw}x{vh}{}, grab {grab_ms} ms",
+        stitched.0,
+        stitched.1,
+        if stitched != (vw, vh) {
+            ", resized"
+        } else {
+            ""
+        }
+    ));
     frame.geometry.x = vx;
     frame.geometry.y = vy;
     frame.geometry.monitors = monitors;
 
-    let state = app.state::<AppState>();
     *state.frame() = Some(frame);
 
     // Reuse the preheated window; build one only if it is somehow gone.
@@ -164,6 +202,13 @@ fn begin_capture(app: &AppHandle) -> Result<()> {
     window
         .set_size(PhysicalSize::new(vw, vh))
         .context("size overlay")?;
+    fit_overlay(
+        &window,
+        (vx, vy, vw, vh),
+        journal,
+        &format!("#{seq}"),
+        false,
+    );
 
     // Tell the already-loaded frontend to load the new frame and repaint. When
     // it has painted it calls `overlay_ready`, which shows the window — so it
@@ -172,13 +217,73 @@ fn begin_capture(app: &AppHandle) -> Result<()> {
     Ok(())
 }
 
+/// Make sure the overlay really covers the desktop, and log what it ended up
+/// as. Windows may resize the hidden overlay on its own (displays waking up,
+/// topology changes), and WebView2 does not always follow a resize made while
+/// the window is hidden. A same-size SetWindowPos sends no WM_SIZE, so a real
+/// resize is forced by going one pixel short and back.
+fn fit_overlay(
+    window: &WebviewWindow,
+    (x, y, w, h): (i32, i32, u32, u32),
+    journal: &diag::Journal,
+    tag: &str,
+    force: bool,
+) -> (u32, u32) {
+    let read = |win: &WebviewWindow| {
+        win.inner_size()
+            .map(|s| (s.width, s.height))
+            .unwrap_or((0, 0))
+    };
+    let mut got = read(window);
+    let pos = window
+        .outer_position()
+        .map(|p| (p.x, p.y))
+        .unwrap_or((0, 0));
+    journal.push(format!(
+        "{tag} overlay at {},{} {}x{} scale {}{}",
+        pos.0,
+        pos.1,
+        got.0,
+        got.1,
+        window.scale_factor().unwrap_or(0.0),
+        if got != (w, h) || pos != (x, y) {
+            " MISMATCH"
+        } else {
+            ""
+        }
+    ));
+
+    for attempt in 1..=2 {
+        if !(force && attempt == 1) && got == (w, h) && pos == (x, y) {
+            break;
+        }
+        let _ = window.set_position(PhysicalPosition::new(x, y));
+        let _ = window.set_size(PhysicalSize::new(w, h.saturating_sub(1).max(1)));
+        let _ = window.set_size(PhysicalSize::new(w, h));
+        got = read(window);
+        journal.push(format!("{tag} refit {attempt}: {}x{}", got.0, got.1));
+        if got == (w, h) {
+            break;
+        }
+    }
+    got
+}
+
 /// Capture the whole desktop with no overlay: straight to clipboard and the save
 /// folder. Bound to Ctrl+PrintScreen for a one-key "grab everything" shot.
-fn instant_capture(app: &AppHandle) -> Result<()> {
+fn instant_capture(app: &AppHandle, source: &str) -> Result<()> {
+    let state = app.state::<AppState>();
+    let Ok(_busy) = state.capture_lock.try_lock() else {
+        state.journal.push(format!(
+            "full-screen via {source} ignored, a capture is running"
+        ));
+        return Ok(());
+    };
+    state.journal.push(format!("full-screen via {source}"));
     let frame = capture::capture_desktop()?;
     let img = frame.pixels;
 
-    let settings = app.state::<AppState>().settings().clone();
+    let settings = state.settings().clone();
     let _ = imageio::copy_image_to_clipboard(&img);
 
     let ext = if settings.format.eq_ignore_ascii_case("jpg")
@@ -200,10 +305,13 @@ fn instant_capture(app: &AppHandle) -> Result<()> {
     Ok(())
 }
 
-fn spawn_instant(app: AppHandle) {
+fn spawn_instant(app: AppHandle, source: &'static str) {
     std::thread::spawn(move || {
-        if let Err(e) = instant_capture(&app) {
+        if let Err(e) = instant_capture(&app, source) {
             eprintln!("[voidshot] instant capture failed: {e:#}");
+            app.state::<AppState>()
+                .journal
+                .push(format!("full-screen failed: {e:#}"));
             let _ = app.emit("voidshot:error", format!("Capture failed: {e}"));
         }
     });
@@ -373,6 +481,93 @@ fn overlay_ready(app: AppHandle) {
         let _ = w.show();
         let _ = w.set_focus();
     }
+}
+
+/// The overlay page measured itself; one journal line per check.
+#[derive(Deserialize)]
+struct OverlayReport {
+    stage: String,
+    viewport_w: u32,
+    viewport_h: u32,
+    dpr: f64,
+    frame_w: u32,
+    frame_h: u32,
+    load_ms: u32,
+    path: String,
+    refits: u32,
+}
+
+#[tauri::command]
+fn overlay_report(state: tauri::State<'_, AppState>, report: OverlayReport) {
+    let off = report.viewport_w.abs_diff(report.frame_w) > 2
+        || report.viewport_h.abs_diff(report.frame_h) > 2;
+    state.journal.push(format!(
+        "page {}: viewport {}x{} dpr {} frame {}x{} via {} in {} ms, refits {}{}",
+        report.stage,
+        report.viewport_w,
+        report.viewport_h,
+        report.dpr,
+        report.frame_w,
+        report.frame_h,
+        report.path,
+        report.load_ms,
+        report.refits,
+        if off { " MISMATCH" } else { "" }
+    ));
+}
+
+/// Called by the overlay page when its viewport does not match the frame.
+#[tauri::command]
+fn refit_overlay(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<(u32, u32), String> {
+    let rect = state
+        .frame()
+        .as_ref()
+        .map(|f| {
+            (
+                f.geometry.x,
+                f.geometry.y,
+                f.geometry.pixel_width,
+                f.geometry.pixel_height,
+            )
+        })
+        .ok_or_else(|| "no active capture".to_string())?;
+    let window = app
+        .get_webview_window(OVERLAY_LABEL)
+        .ok_or_else(|| "overlay window is gone".to_string())?;
+    Ok(fit_overlay(&window, rect, &state.journal, "page", true))
+}
+
+#[tauri::command]
+fn copy_diagnostics(app: AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let mut settings = state.settings().clone();
+    // The folder path usually contains the Windows user name.
+    settings.save_dir = if settings.save_dir.trim().is_empty() {
+        "<default>".into()
+    } else {
+        "<set>".into()
+    };
+
+    let mut text = format!("Voidshot {}\n", env!("CARGO_PKG_VERSION"));
+    for m in app.available_monitors().unwrap_or_default() {
+        let (p, s) = (m.position(), m.size());
+        text += &format!(
+            "monitor at {},{} {}x{} scale {}\n",
+            p.x,
+            p.y,
+            s.width,
+            s.height,
+            m.scale_factor()
+        );
+    }
+    text += &format!(
+        "settings {}\n\n",
+        serde_json::to_string(&settings).unwrap_or_default()
+    );
+    text += &state.journal.dump();
+
+    let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+    cb.set_text(text).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -570,21 +765,27 @@ fn reveal_path(app: AppHandle, path: String) -> Result<(), String> {
 fn build_tray(app: &AppHandle) -> Result<()> {
     let capture_item = MenuItem::with_id(app, "capture", "New capture", true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
+    let diag_item = MenuItem::with_id(app, "diagnostics", "Copy diagnostics", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&capture_item, &settings_item, &sep, &quit_item])?;
+    let menu = Menu::with_items(
+        app,
+        &[&capture_item, &settings_item, &diag_item, &sep, &quit_item],
+    )?;
 
     let mut builder = TrayIconBuilder::with_id("voidshot-tray")
         .tooltip("Voidshot")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
-            "capture" => {
-                let app = app.clone();
-                spawn_capture(app);
-            }
+            "capture" => spawn_capture(app.clone(), "menu"),
             "settings" => {
                 let _ = open_settings(app.clone());
+            }
+            "diagnostics" => {
+                if let Err(e) = copy_diagnostics(app.clone()) {
+                    eprintln!("[voidshot] copy diagnostics failed: {e}");
+                }
             }
             "quit" => app.exit(0),
             _ => {}
@@ -596,7 +797,7 @@ fn build_tray(app: &AppHandle) -> Result<()> {
                 ..
             } = event
             {
-                spawn_capture(tray.app_handle().clone());
+                spawn_capture(tray.app_handle().clone(), "tray");
             }
         });
 
@@ -608,10 +809,13 @@ fn build_tray(app: &AppHandle) -> Result<()> {
 }
 
 /// Capture involves blocking screen grabs, so keep it off the UI thread.
-fn spawn_capture(app: AppHandle) {
+fn spawn_capture(app: AppHandle, source: &'static str) {
     std::thread::spawn(move || {
-        if let Err(e) = begin_capture(&app) {
+        if let Err(e) = begin_capture(&app, source) {
             eprintln!("[voidshot] capture failed: {e:#}");
+            app.state::<AppState>()
+                .journal
+                .push(format!("capture failed: {e:#}"));
             let _ = app.emit("voidshot:error", format!("Capture failed: {e}"));
         }
     });
@@ -627,7 +831,7 @@ pub fn run() {
                 .with_handler(|app, _shortcut, event| {
                     // Fire on press only; the release event would double-trigger.
                     if event.state() == ShortcutState::Pressed {
-                        spawn_capture(app.clone());
+                        spawn_capture(app.clone(), "hotkey");
                     }
                 })
                 .build(),
@@ -660,6 +864,9 @@ pub fn run() {
             finish_capture,
             cancel_capture,
             overlay_ready,
+            overlay_report,
+            refit_overlay,
+            copy_diagnostics,
             ocr_region,
             copy_text,
             pin_bytes,
@@ -713,8 +920,8 @@ pub fn run() {
                 let h1 = handle.clone();
                 let h2 = handle.clone();
                 hook::install(
-                    Box::new(move || spawn_capture(h1.clone())),
-                    Box::new(move || spawn_instant(h2.clone())),
+                    Box::new(move || spawn_capture(h1.clone(), "hook")),
+                    Box::new(move || spawn_instant(h2.clone(), "hook")),
                 );
             }
 

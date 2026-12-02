@@ -38,6 +38,9 @@ pub struct DesktopGeometry {
 pub struct Frame {
     pub geometry: DesktopGeometry,
     pub pixels: RgbaImage,
+    /// What the capture backend reported per monitor, for the diagnostics
+    /// journal.
+    pub notes: Vec<String>,
 }
 
 struct Panel {
@@ -63,6 +66,7 @@ pub fn capture_desktop() -> Result<Frame> {
     }
 
     let mut panels: Vec<Panel> = Vec::with_capacity(monitors.len());
+    let mut notes = Vec::with_capacity(monitors.len());
     let mut scale: f64 = 1.0;
 
     for m in monitors {
@@ -80,9 +84,15 @@ pub fn capture_desktop() -> Result<Frame> {
         let logical_w = (image.width() as f64 / sf).round().max(1.0) as u32;
         let logical_h = (image.height() as f64 / sf).round().max(1.0) as u32;
 
+        let (mx, my) = (m.x().unwrap_or(0), m.y().unwrap_or(0));
+        notes.push(format!(
+            "at {mx},{my} logical {logical_w}x{logical_h} scale {sf} bitmap {}x{}",
+            image.width(),
+            image.height()
+        ));
         panels.push(Panel {
-            x: m.x().unwrap_or(0),
-            y: m.y().unwrap_or(0),
+            x: mx,
+            y: my,
             w: logical_w,
             h: logical_h,
             image,
@@ -131,5 +141,6 @@ pub fn capture_desktop() -> Result<Frame> {
             monitors: Vec::new(),
         },
         pixels: canvas,
+        notes,
     })
 }

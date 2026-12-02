@@ -18,8 +18,10 @@
 #[cfg(windows)]
 mod win {
     use std::ffi::c_void;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::OnceLock;
     use std::thread;
+    use std::time::Instant;
 
     use windows::core::w;
     use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
@@ -29,7 +31,7 @@ mod win {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_SNAPSHOT};
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, GetMessageW, SetWindowsHookExW, HC_ACTION, KBDLLHOOKSTRUCT, MSG,
-        WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN,
+        WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
     };
 
     type Trigger = Box<dyn Fn() + Send + Sync>;
@@ -45,12 +47,38 @@ mod win {
     /// (which runs on the dedicated hook thread).
     static TRIGGERS: OnceLock<Triggers> = OnceLock::new();
 
+    /// Holding PrintScreen auto-repeats key-downs; only the first one of a press
+    /// may start a capture.
+    static HELD: AtomicBool = AtomicBool::new(false);
+    static LAST_DOWN_MS: AtomicU64 = AtomicU64::new(0);
+    /// Auto-repeat arrives well under a second apart, so a "held" flag older
+    /// than this means we missed the key-up (focus change, secure desktop).
+    const STALE_MS: u64 = 2000;
+
+    fn now_ms() -> u64 {
+        static START: OnceLock<Instant> = OnceLock::new();
+        START.get_or_init(Instant::now).elapsed().as_millis() as u64
+    }
+
     unsafe extern "system" fn kbd_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if code == HC_ACTION as i32 {
             let msg = wparam.0 as u32;
+            let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+            if kb.vkCode == VK_SNAPSHOT.0 as u32 && (msg == WM_KEYUP || msg == WM_SYSKEYUP) {
+                // Swallow the release too, but only for a press we swallowed.
+                if HELD.swap(false, Ordering::Relaxed) {
+                    return LRESULT(1);
+                }
+            }
             if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
-                let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
                 if kb.vkCode == VK_SNAPSHOT.0 as u32 {
+                    let now = now_ms();
+                    let last = LAST_DOWN_MS.swap(now, Ordering::Relaxed);
+                    let repeat = HELD.swap(true, Ordering::Relaxed)
+                        && now.saturating_sub(last) < STALE_MS;
+                    if repeat {
+                        return LRESULT(1);
+                    }
                     if let Some(t) = TRIGGERS.get() {
                         // High bit set = key currently down.
                         let ctrl = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
