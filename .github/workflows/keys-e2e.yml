@@ -1,0 +1,58 @@
+name: keys-e2e
+
+# Capture-mode shortcuts on a real Windows desktop (keyboard hook, settings
+# recorder, WebView2 UI). Slow, so it runs on demand and on e2e-* branches.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["e2e-*"]
+
+jobs:
+  e2e:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - run: npm ci
+
+      - name: Build
+        run: npm run tauri build -- --no-bundle
+
+      - name: Start Voidshot with WebView2 debugging
+        shell: pwsh
+        run: |
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"
+          Start-Process -FilePath "src-tauri\target\release\voidshot.exe"
+          for ($i = 0; $i -lt 60; $i++) {
+            try { Invoke-RestMethod http://127.0.0.1:9222/json/version | Out-Null; Write-Host "CDP up"; exit 0 } catch { Start-Sleep 1 }
+          }
+          Write-Error "WebView2 debugging port never opened"
+
+      - name: Shortcut tests
+        run: |
+          npm i --no-save playwright-core@1
+          node tests/e2e/keys.mjs
+
+      - name: Settings file
+        if: always()
+        shell: pwsh
+        run: Get-Content "$env:APPDATA\com.voidshot.desktop\settings.json" -ErrorAction SilentlyContinue
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-out
+          path: e2e-out
+          if-no-files-found: ignore
