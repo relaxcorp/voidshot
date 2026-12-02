@@ -53,6 +53,7 @@ export interface Settings {
   run_as_admin: boolean;
   language: string;
   schema: number;
+  keys: ModeKeys;
 }
 
 export interface MonitorRect {
@@ -94,3 +95,20 @@ export function clampRect(r: Rect, bounds: Rect): Rect {
 export function pointInRect(p: Point, r: Rect): boolean {
   return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
 }
+
+/** Shortcut per capture mode, e.g. "Ctrl+Shift+PrintScreen". Empty = off. */
+export interface ModeKeys {
+  edit: string;
+  quick: string;
+  text: string;
+  instant: string;
+  window: string;
+}
+
+export const DEFAULT_KEYS: ModeKeys = {
+  edit: "PrintScreen",
+  quick: "Shift+PrintScreen",
+  text: "Ctrl+Shift+PrintScreen",
+  instant: "Ctrl+PrintScreen",
+  window: "Alt+PrintScreen",
+};

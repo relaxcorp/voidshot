@@ -489,9 +489,45 @@ body.settings {
   transition: background 0.15s, color 0.15s;
 }
 
-.s-modes li b {
+.s-bind {
+  margin: 0 0 0 -6px;
+  padding: 0 6px;
+  border: 1px dashed transparent;
+  border-radius: 5px;
+  background: none;
   color: var(--text);
   font: 600 12px/1.6 "Cascadia Mono", Consolas, monospace;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.s-bind:hover,
+.s-bind:focus-visible {
+  border-color: rgba(77, 163, 255, 0.45);
+  outline: none;
+}
+
+.s-bind.off {
+  color: var(--dim);
+}
+
+.s-bind.rec {
+  border-color: #4da3ff;
+  color: #4da3ff;
+  animation: s-rec 1s ease-in-out infinite;
+}
+
+@keyframes s-rec {
+  50% {
+    border-color: rgba(77, 163, 255, 0.2);
+  }
+}
+
+.s-hint {
+  margin: 10px 8px 0;
+  color: var(--dim);
+  font: 11px/1.4 "Segoe UI", system-ui, sans-serif;
+  opacity: 0.8;
 }
 
 .s-modes li:hover,

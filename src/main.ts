@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { Editor, type EditorAction } from "./editor";
-import type { CaptureMode, DesktopGeometry, RedactStyle, Settings, ToolId } from "./types";
+import { DEFAULT_KEYS, type CaptureMode, type DesktopGeometry, type RedactStyle, type Settings, type ToolId } from "./types";
 import { buildToolbar, type ToolbarHandle } from "./toolbar";
 import { loadLanguage, t } from "./i18n";
 
@@ -151,6 +151,7 @@ const FALLBACK_SETTINGS: Settings = {
   run_as_admin: false,
   language: "auto",
   schema: 1,
+  keys: { ...DEFAULT_KEYS },
 };
 
 interface LoadedFrame {

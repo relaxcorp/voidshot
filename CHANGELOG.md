@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- Capture mode shortcuts can be changed in Settings: click one, press new keys. Backspace turns a mode off
+- Alt and Win shortcuts no longer leave the window menu or Start menu open on release
+
 ## 0.2.0
 
 - Capture modes: Shift+PrintScreen copies a region on release, Alt+PrintScreen copies the active window, Ctrl+Shift+PrintScreen copies the text in a region

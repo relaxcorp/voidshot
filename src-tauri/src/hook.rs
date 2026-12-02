@@ -15,25 +15,15 @@
 //! Everything here is Windows-only; the rest of the app is cross-platform, so
 //! non-Windows builds get no-op stubs.
 
-/// Which modifiers were held with PrintScreen. Each one is a capture mode.
-#[derive(Clone, Copy, Debug)]
-#[cfg_attr(not(windows), allow(dead_code))]
-pub enum Combo {
-    Plain,
-    Ctrl,
-    Shift,
-    Alt,
-    CtrlShift,
-}
-
 #[cfg(windows)]
 mod win {
-    use super::Combo;
+    use crate::keys::{Chord, Mode};
     use std::ffi::c_void;
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+    use std::sync::mpsc::{self, Sender};
+    use std::sync::{Mutex, OnceLock, RwLock};
     use std::thread;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use windows::core::w;
     use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
@@ -41,29 +31,117 @@ mod win {
         RegDeleteKeyValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, REG_SZ,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, VK_CONTROL, VK_MENU, VK_SHIFT, VK_SNAPSHOT,
+        GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+        VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, GetMessageW, SetWindowsHookExW, HC_ACTION, KBDLLHOOKSTRUCT, MSG,
         WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
     };
 
-    type Trigger = Box<dyn Fn(Combo) + Send + Sync>;
+    type Trigger = Box<dyn Fn(Mode) + Send + Sync>;
 
     /// Capture action, set once at install time and read from the hook callback
     /// (which runs on the dedicated hook thread).
     static TRIGGER: OnceLock<Trigger> = OnceLock::new();
 
-    fn down(vk: i32) -> bool {
-        // High bit set = key currently down.
-        unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 }
+    /// The shortcuts in force. Swapped whole when settings change.
+    static BINDINGS: RwLock<Vec<(Chord, Mode)>> = RwLock::new(Vec::new());
+    /// One bit per virtual key that appears in any binding, so the hook can wave
+    /// through every other keystroke without touching the lock.
+    static BOUND: [AtomicU64; 4] = [
+        AtomicU64::new(0),
+        AtomicU64::new(0),
+        AtomicU64::new(0),
+        AtomicU64::new(0),
+    ];
+
+    fn is_bound(vk: u32) -> bool {
+        vk < 256 && BOUND[(vk / 64) as usize].load(Ordering::Relaxed) & (1 << (vk % 64)) != 0
     }
 
-    /// Holding PrintScreen auto-repeats key-downs; only the first one of a press
-    /// may start a capture.
-    static HELD: AtomicBool = AtomicBool::new(false);
+    pub fn set_bindings(list: Vec<(Chord, Mode)>) {
+        let mut bits = [0u64; 4];
+        for (c, _) in &list {
+            if c.vk < 256 {
+                bits[(c.vk / 64) as usize] |= 1 << (c.vk % 64);
+            }
+        }
+        if let Ok(mut b) = BINDINGS.write() {
+            *b = list;
+        }
+        for (slot, v) in BOUND.iter().zip(bits) {
+            slot.store(v, Ordering::Relaxed);
+        }
+    }
+
+    /// While the settings window waits for a new shortcut, the next key press
+    /// goes there instead of starting a capture.
+    static RECORDING: AtomicBool = AtomicBool::new(false);
+    static RECORDER: Mutex<Option<Sender<Option<Chord>>>> = Mutex::new(None);
+
+    /// Wait for the user to press a combination. `None` = Esc or timeout.
+    pub fn record(timeout: Duration) -> Option<Chord> {
+        let (tx, rx) = mpsc::channel();
+        if let Ok(mut r) = RECORDER.lock() {
+            *r = Some(tx);
+        }
+        RECORDING.store(true, Ordering::SeqCst);
+        let got = rx.recv_timeout(timeout).ok().flatten();
+        RECORDING.store(false, Ordering::SeqCst);
+        if let Ok(mut r) = RECORDER.lock() {
+            *r = None;
+        }
+        got
+    }
+
+    fn down(vk: VIRTUAL_KEY) -> bool {
+        // High bit set = key currently down.
+        unsafe { (GetAsyncKeyState(vk.0 as i32) as u16 & 0x8000) != 0 }
+    }
+
+    fn held_chord(vk: u32) -> Chord {
+        Chord {
+            vk,
+            ctrl: down(VK_CONTROL),
+            shift: down(VK_SHIFT),
+            alt: down(VK_MENU),
+            win: down(VK_LWIN) || down(VK_RWIN),
+        }
+    }
+
+    fn is_modifier(vk: u32) -> bool {
+        matches!(vk, 0x10..=0x12 | 0xA0..=0xA5 | 0x5B | 0x5C)
+    }
+
+    /// We ate the key between Alt/Win going down and up, so on release Windows
+    /// thinks Alt or Win was tapped alone and opens the menu bar or Start.
+    /// An unassigned key in between tells it a combination happened.
+    fn mask_modifier_tap(chord: &Chord) {
+        if !(chord.alt || chord.win) {
+            return;
+        }
+        let key = |flags| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0xE8),
+                    dwFlags: flags,
+                    ..Default::default()
+                },
+            },
+        };
+        let inputs = [key(Default::default()), key(KEYEVENTF_KEYUP)];
+        unsafe {
+            SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        }
+    }
+
+    /// Holding a shortcut auto-repeats key-downs; only the first one of a press
+    /// may start a capture. Holds the vk we swallowed, 0 when none.
+    static HELD: AtomicU32 = AtomicU32::new(0);
     static LAST_DOWN_MS: AtomicU64 = AtomicU64::new(0);
-    /// Auto-repeat arrives well under a second apart, so a "held" flag older
+    /// Auto-repeat arrives well under a second apart, so a "held" key older
     /// than this means we missed the key-up (focus change, secure desktop).
     const STALE_MS: u64 = 2000;
 
@@ -75,36 +153,59 @@ mod win {
     unsafe extern "system" fn kbd_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if code == HC_ACTION as i32 {
             let msg = wparam.0 as u32;
-            let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
-            if kb.vkCode == VK_SNAPSHOT.0 as u32 && (msg == WM_KEYUP || msg == WM_SYSKEYUP) {
+            let vk = (*(lparam.0 as *const KBDLLHOOKSTRUCT)).vkCode;
+            let key_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+            let key_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+
+            if key_up
+                && vk != 0
+                && HELD
+                    .compare_exchange(vk, 0, Ordering::Relaxed, Ordering::Relaxed)
+                    .is_ok()
+            {
                 // Swallow the release too, but only for a press we swallowed.
-                if HELD.swap(false, Ordering::Relaxed) {
-                    return LRESULT(1);
-                }
+                return LRESULT(1);
             }
-            if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
-                if kb.vkCode == VK_SNAPSHOT.0 as u32 {
-                    let now = now_ms();
-                    let last = LAST_DOWN_MS.swap(now, Ordering::Relaxed);
-                    let repeat = HELD.swap(true, Ordering::Relaxed)
-                        && now.saturating_sub(last) < STALE_MS;
-                    if repeat {
-                        return LRESULT(1);
+
+            if key_down && RECORDING.load(Ordering::SeqCst) && !is_modifier(vk) {
+                let chord = held_chord(vk);
+                let plain = !(chord.ctrl || chord.shift || chord.alt || chord.win);
+                let result = if plain && vk == VK_ESCAPE.0 as u32 {
+                    None
+                } else {
+                    Some(chord)
+                };
+                if let Ok(mut r) = RECORDER.lock() {
+                    if let Some(tx) = r.take() {
+                        let _ = tx.send(result);
                     }
+                }
+                RECORDING.store(false, Ordering::SeqCst);
+                HELD.store(vk, Ordering::Relaxed);
+                LAST_DOWN_MS.store(now_ms(), Ordering::Relaxed);
+                mask_modifier_tap(&chord);
+                return LRESULT(1);
+            }
+
+            if key_down && is_bound(vk) {
+                let now = now_ms();
+                let last = LAST_DOWN_MS.swap(now, Ordering::Relaxed);
+                if HELD.load(Ordering::Relaxed) == vk && now.saturating_sub(last) < STALE_MS {
+                    return LRESULT(1); // auto-repeat of a shortcut we already took
+                }
+                let chord = held_chord(vk);
+                let mode = BINDINGS
+                    .read()
+                    .ok()
+                    .and_then(|b| b.iter().find(|(c, _)| *c == chord).map(|(_, m)| *m));
+                if let Some(mode) = mode {
+                    HELD.store(vk, Ordering::Relaxed);
                     if let Some(t) = TRIGGER.get() {
-                        let ctrl = down(VK_CONTROL.0 as i32);
-                        let shift = down(VK_SHIFT.0 as i32);
-                        let alt = down(VK_MENU.0 as i32);
-                        t(match (ctrl, shift, alt) {
-                            (true, true, _) => Combo::CtrlShift,
-                            (true, false, _) => Combo::Ctrl,
-                            (false, true, _) => Combo::Shift,
-                            (false, false, true) => Combo::Alt,
-                            _ => Combo::Plain,
-                        });
+                        t(mode);
                     }
-                    // Swallow the key: Snipping Tool and everyone else never see
-                    // PrintScreen, so we are the only thing it triggers.
+                    mask_modifier_tap(&chord);
+                    // Swallow the key: Snipping Tool and everyone else never
+                    // see it, so we are the only thing it triggers.
                     return LRESULT(1);
                 }
             }
@@ -186,12 +287,23 @@ mod win {
 }
 
 #[cfg(windows)]
-pub use win::{clear_autostart, free_printscreen_key, install, set_autostart};
+pub use win::{
+    clear_autostart, free_printscreen_key, install, record, set_autostart, set_bindings,
+};
 
 // ---------------------------------------------------------------- non-Windows
 
 #[cfg(not(windows))]
-pub fn install(_trigger: Box<dyn Fn(Combo) + Send + Sync>) {}
+#[allow(dead_code)]
+pub fn install(_trigger: Box<dyn Fn(crate::keys::Mode) + Send + Sync>) {}
+
+#[cfg(not(windows))]
+pub fn set_bindings(_list: Vec<(crate::keys::Chord, crate::keys::Mode)>) {}
+
+#[cfg(not(windows))]
+pub fn record(_timeout: std::time::Duration) -> Option<crate::keys::Chord> {
+    None
+}
 
 #[cfg(not(windows))]
 pub fn free_printscreen_key() {}

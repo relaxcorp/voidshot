@@ -39,6 +39,8 @@ pub struct Settings {
     /// as 0 and get migrated once in `load`.
     #[serde(default)]
     pub schema: u32,
+    /// Shortcut for each capture mode (Windows keyboard hook).
+    pub keys: crate::keys::Keys,
 }
 
 const SCHEMA: u32 = 1;
@@ -89,6 +91,7 @@ impl Default for Settings {
             run_as_admin: false,
             language: default_language(),
             schema: SCHEMA,
+            keys: crate::keys::Keys::default(),
         }
     }
 }

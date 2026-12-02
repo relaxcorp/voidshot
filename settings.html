@@ -17,12 +17,13 @@
           <span class="s-cap s-cap-prt" data-k="prt"><i>Prt</i><i>Sc</i></span>
         </div>
         <ul class="s-modes">
-          <li data-keys="prt"><b>PrtSc</b><span data-i18n>Region, then edit</span></li>
-          <li data-keys="ctrl prt"><b>Ctrl + PrtSc</b><span data-i18n>Whole screen, saved and copied</span></li>
-          <li data-keys="shift prt"><b>Shift + PrtSc</b><span data-i18n>Region, copied on release</span></li>
-          <li data-keys="alt prt"><b>Alt + PrtSc</b><span data-i18n>Active window, copied</span></li>
-          <li data-keys="ctrl shift prt"><b>Ctrl + Shift + PrtSc</b><span data-i18n>Text in a region, copied</span></li>
+          <li data-mode="edit"><button type="button" class="s-bind"></button><span data-i18n>Region, then edit</span></li>
+          <li data-mode="instant"><button type="button" class="s-bind"></button><span data-i18n>Whole screen, saved and copied</span></li>
+          <li data-mode="quick"><button type="button" class="s-bind"></button><span data-i18n>Region, copied on release</span></li>
+          <li data-mode="window"><button type="button" class="s-bind"></button><span data-i18n>Active window, copied</span></li>
+          <li data-mode="text"><button type="button" class="s-bind"></button><span data-i18n>Text in a region, copied</span></li>
         </ul>
+        <p class="s-hint" id="keys_hint" data-i18n>Click a shortcut to change it</p>
       </section>
 
       <h2 class="s-h" data-i18n>Saving</h2>
@@ -102,7 +103,7 @@
         <span data-i18n>Magnifier while selecting</span>
         <input id="show_magnifier" type="checkbox" /><i></i>
       </label>
-      <div class="s-row">
+      <div class="s-row" id="hotkey_row">
         <label for="hotkey"><span data-i18n>Extra shortcut</span><small data-i18n>Optional, on top of PrtSc. Click and press keys</small></label>
         <input id="hotkey" class="s-in s-key" type="text" readonly placeholder="None" data-i18n-ph="None" />
       </div>
