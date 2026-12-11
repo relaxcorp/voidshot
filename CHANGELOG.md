@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0
+
+New switches in Settings > Editor:
+
+- Draw outside the selection (off by default): arrows, pen, shapes and text work anywhere on the frozen, dimmed screen, handy for pointing at things during a screen share. Copy and save still take only the selection; redaction stays inside it
+- Hints (on by default): turn off to hide the prompts and notices at the bottom of the screen. Errors still show
+- Compact toolbar (off by default): every capture opens with only text, pin, save, copy and cancel; the arrow next to the grip shows the rest for that capture
+
+Also: double click copies only when it lands inside the selection.
+
 ## 0.2.2
 
 - Fixed: changing a mode shortcut in Settings did nothing. Windows does not pass keys to the global keyboard hook while the app's own window is in front, so Settings now reads the keys itself

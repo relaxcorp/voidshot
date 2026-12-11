@@ -23,7 +23,14 @@ function closeOverlay(): Promise<unknown> {
 const statusEl = document.getElementById("status") as HTMLDivElement;
 const canvas = document.getElementById("stage") as HTMLCanvasElement;
 
+/** Off in settings = no prompts or notices; errors still show. */
+let hintsOn = true;
+
 function setStatus(message: string, kind: "info" | "error" = "info"): void {
+  if (!hintsOn && kind !== "error") {
+    statusEl.classList.remove("visible");
+    return;
+  }
   statusEl.textContent = message;
   statusEl.dataset.kind = kind;
   statusEl.classList.add("visible");
@@ -149,6 +156,9 @@ const FALLBACK_SETTINGS: Settings = {
   show_magnifier: true,
   autostart: true,
   run_as_admin: false,
+  draw_outside: false,
+  hints: true,
+  compact_toolbar: false,
   language: "auto",
   schema: 1,
   keys: { ...DEFAULT_KEYS },
@@ -300,6 +310,7 @@ async function startCapture(mode: CaptureMode = "edit"): Promise<void> {
     return;
   }
 
+  hintsOn = settings.hints !== false;
   editor = new Editor(canvas, bitmap, geometry, settings, {
     onAction: (action, result) => void handleAction(action, result),
     onStatus: setStatus,
@@ -311,8 +322,12 @@ async function startCapture(mode: CaptureMode = "edit"): Promise<void> {
 
   // The one-shot modes finish on mouse-up, so a toolbar would only flash.
   if (mode === "edit") {
-    toolbar = buildToolbar(document.getElementById("toolbar") as HTMLDivElement, editor, COLORS, () =>
-      editor?.requestRender(),
+    toolbar = buildToolbar(
+      document.getElementById("toolbar") as HTMLDivElement,
+      editor,
+      COLORS,
+      () => editor?.requestRender(),
+      settings.compact_toolbar === true,
     );
   }
 

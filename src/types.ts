@@ -51,6 +51,12 @@ export interface Settings {
   show_magnifier: boolean;
   autostart: boolean;
   run_as_admin: boolean;
+  /** Annotations may go outside the selection (only the selection is exported). */
+  draw_outside: boolean;
+  /** Prompts and notices at the bottom of the overlay. */
+  hints: boolean;
+  /** Toolbar starts collapsed to the finishing buttons. */
+  compact_toolbar: boolean;
   language: string;
   schema: number;
   keys: ModeKeys;

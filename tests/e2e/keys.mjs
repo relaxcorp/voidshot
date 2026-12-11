@@ -117,6 +117,42 @@ await sp.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:window|hide", 
 await sleep(800);
 await capture("F9", "F9 starts a text capture with another app in front", /text/i);
 
+// 4. Editor options in the real overlay: no hints, compact bar, drawing outside.
+const cur = await invoke("get_settings");
+await invoke("set_settings", { new: { ...cur, hints: false, compact_toolbar: true, draw_outside: true } });
+await clearStatus();
+press("Ctrl+Alt+PrintScreen");
+await sleep(2500);
+check("hints off: no prompt on capture", (await status()) === "", JSON.stringify(await status()));
+const vp = await overlay.evaluate(() => [innerWidth, innerHeight]);
+await overlay.mouse.move(vp[0] * 0.35, vp[1] * 0.25);
+await overlay.mouse.down();
+await overlay.mouse.move(vp[0] * 0.65, vp[1] * 0.55, { steps: 8 });
+await overlay.mouse.up();
+await sleep(400);
+check("hints off: no prompt after selecting", (await status()) === "", JSON.stringify(await status()));
+const shown = () => overlay.$$eval("#toolbar button", (bs) => bs.filter((b) => b.offsetParent !== null).map((b) => b.dataset.cmd || b.dataset.tool).join(","));
+check("compact bar: collapsed after capture", (await shown()) === "expand,ocr,pin,save,copy,cancel", await shown());
+await overlay.screenshot({ path: `${OUT}/overlay-compact.png` });
+await overlay.click('#toolbar [data-cmd="expand"]');
+await sleep(300);
+check("compact bar: arrow shows every tool", (await shown()).includes("pen"), await shown());
+await overlay.click('#toolbar [data-tool="pen"]');
+await overlay.mouse.move(vp[0] * 0.08, vp[1] * 0.8);
+await overlay.mouse.down();
+await overlay.mouse.move(vp[0] * 0.25, vp[1] * 0.85, { steps: 10 });
+await overlay.mouse.up();
+await sleep(300);
+const px = await overlay.evaluate(([x, y]) => {
+  const c = document.getElementById("stage");
+  const r = c.getBoundingClientRect();
+  const d = c.getContext("2d").getImageData(Math.round(x * c.width / r.width), Math.round(y * c.height / r.height), 1, 1).data;
+  return [...d];
+}, [vp[0] * 0.165, vp[1] * 0.825]);
+check("drawing outside: pen stroke painted outside the selection", px[0] > 180 && px[1] < 120, JSON.stringify(px));
+await overlay.screenshot({ path: `${OUT}/overlay-outside.png` });
+await invoke("cancel_capture").catch(() => {});
+
 console.log("\n--- diagnostics ---\n" + (await diag()));
 console.log(failed ? `\n${failed} FAILED` : "\nall passed");
 await browser.close().catch(() => {});

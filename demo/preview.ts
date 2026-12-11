@@ -117,6 +117,10 @@ async function boot(): Promise<void> {
     show_magnifier: true,
     autostart: true,
     run_as_admin: false,
+    // ?outside=1&compact=1&hints=0 for checking the editor options.
+    draw_outside: new URLSearchParams(location.search).get("outside") === "1",
+    hints: new URLSearchParams(location.search).get("hints") !== "0",
+    compact_toolbar: new URLSearchParams(location.search).get("compact") === "1",
     language: "auto",
     schema: 1,
     keys: { ...DEFAULT_KEYS },
@@ -167,8 +171,12 @@ async function boot(): Promise<void> {
   ];
 
   // Build the toolbar last: it syncs its active states from the editor.
-  tb = buildToolbar(document.getElementById("toolbar") as HTMLDivElement, editor, COLORS, () =>
-    editor.requestRender(),
+  tb = buildToolbar(
+    document.getElementById("toolbar") as HTMLDivElement,
+    editor,
+    COLORS,
+    () => editor.requestRender(),
+    settings.compact_toolbar,
   );
 
   e.requestRender();

@@ -127,6 +127,19 @@ body.overlay {
   stroke: currentColor;
 }
 
+/* Compact toolbar: collapsed to the finishing buttons until expanded. */
+.vs-collapsed .vs-full {
+  display: none !important;
+}
+
+.vs-expand svg {
+  transition: transform 160ms ease;
+}
+
+.vs-compact:not(.vs-collapsed) .vs-expand svg {
+  transform: scaleX(-1);
+}
+
 /* Icons that are outline-only set their own fill:none inline. */
 .vs-btn svg [fill="none"] {
   fill: none;

@@ -26,6 +26,7 @@ const ICONS: Record<string, string> = {
   copy: `<rect x="7" y="7" width="10" height="11" rx="2" fill="none" stroke-width="2"/><path d="M13 4H5v11" fill="none" stroke-width="2" stroke-linecap="round"/>`,
   close: `<path d="M6 6l10 10M16 6L6 16" fill="none" stroke-width="2.2" stroke-linecap="round"/>`,
   chevron: `<path d="M6 9l5 5 5-5" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`,
+  expand: `<path d="M13.5 5.5L8 11l5.5 5.5" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`,
 };
 
 function icon(name: string): string {
@@ -62,20 +63,26 @@ export function buildToolbar(
   editor: Editor,
   colors: string[],
   onChange: () => void,
+  compact = false,
 ): ToolbarHandle {
+  // Compact: the bar opens collapsed to the finishing buttons; the expand
+  // button right of the grip shows everything for this capture only.
+  root.classList.toggle("vs-compact", compact);
+  root.classList.toggle("vs-collapsed", compact);
   root.innerHTML = `
     <div class="vs-grip" id="vs-grip" title="${t("Drag to move the toolbar")}" aria-hidden="true">
       <svg viewBox="0 0 8 20"><circle cx="2" cy="4" r="1.3"/><circle cx="6" cy="4" r="1.3"/><circle cx="2" cy="10" r="1.3"/><circle cx="6" cy="10" r="1.3"/><circle cx="2" cy="16" r="1.3"/><circle cx="6" cy="16" r="1.3"/></svg>
     </div>
-    <div class="vs-group" id="vs-tools">
+    ${compact ? `<button class="vs-btn vs-expand" data-cmd="expand" title="${t("Show all tools")}" aria-label="${t("Show all tools")}" aria-expanded="false">${icon("expand")}</button>` : ""}
+    <div class="vs-group vs-full" id="vs-tools">
       ${TOOLS.map(
         (tool) => `<button class="vs-btn" data-tool="${tool.id}" title="${t(tool.label)} (${tool.key})" aria-label="${t(tool.label)}">${icon(tool.id)}</button>`,
       ).join("")}
     </div>
-    <div class="vs-sep"></div>
+    <div class="vs-sep vs-full"></div>
     <!-- Colour is collapsed into a single swatch that opens a popover, so the
          bar stays short instead of showing the whole palette inline. -->
-    <div class="vs-group" id="vs-color">
+    <div class="vs-group vs-full" id="vs-color">
       <button class="vs-swatch vs-color-toggle" id="vs-color-toggle" title="${t("Colour")}"></button>
       <div class="vs-pop" id="vs-color-pop" hidden>
         ${colors
@@ -83,11 +90,11 @@ export function buildToolbar(
           .join("")}
       </div>
     </div>
-    <div class="vs-group vs-stack" id="vs-width">
+    <div class="vs-group vs-stack vs-full" id="vs-width">
       <input type="range" min="1" max="24" step="1" value="4" aria-label="${t("Stroke width")}" />
     </div>
     <!-- Redaction style is also collapsed behind one button + popover. -->
-    <div class="vs-group vs-redact" id="vs-redact" hidden>
+    <div class="vs-group vs-redact vs-full" id="vs-redact" hidden>
       <button class="vs-btn vs-redact-toggle" id="vs-redact-toggle" title="${t("Redaction style")}">
         <span id="vs-redact-label">${t("Blur")}</span>${icon("chevron")}
       </button>
@@ -98,12 +105,12 @@ export function buildToolbar(
       </div>
       <input type="range" min="4" max="40" step="1" value="14" aria-label="${t("Redaction strength")}" />
     </div>
-    <div class="vs-sep"></div>
-    <div class="vs-group">
+    <div class="vs-sep vs-full"></div>
+    <div class="vs-group vs-full">
       <button class="vs-btn" data-cmd="undo" title="${t("Undo")} (Ctrl+Z)">${icon("undo")}</button>
       <button class="vs-btn" data-cmd="redo" title="${t("Redo")} (Ctrl+Shift+Z)">${icon("redo")}</button>
     </div>
-    <div class="vs-sep"></div>
+    <div class="vs-sep vs-full"></div>
     <div class="vs-group">
       <button class="vs-btn" data-cmd="ocr" title="${t("Copy text")} (Ctrl+Shift+C)">${icon("ocr")}</button>
       <button class="vs-btn" data-cmd="pin" title="${t("Pin on top")}">${icon("pin")}</button>
@@ -201,6 +208,14 @@ export function buildToolbar(
     if (!cmd) return;
     closePops();
     switch (cmd) {
+      case "expand": {
+        const open = root.classList.toggle("vs-collapsed") === false;
+        const btn = root.querySelector<HTMLButtonElement>(".vs-expand")!;
+        btn.setAttribute("aria-expanded", String(open));
+        btn.title = t(open ? "Hide tools" : "Show all tools");
+        btn.setAttribute("aria-label", btn.title);
+        break;
+      }
       case "undo":
         editor.undo();
         break;
@@ -336,7 +351,7 @@ export function buildToolbar(
   const destroy = () => {
     cancelAnimationFrame(raf);
     root.innerHTML = "";
-    root.classList.remove("visible");
+    root.classList.remove("visible", "vs-compact", "vs-collapsed");
   };
   window.addEventListener("beforeunload", () => cancelAnimationFrame(raf));
 

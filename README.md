@@ -145,6 +145,17 @@ These are the defaults. In Settings, click a shortcut and press new keys
 (Esc cancels, Backspace turns that mode off). Letters and digits need Ctrl, Alt
 or Win with them; F-keys, PrintScreen, Pause and Insert work on their own.
 
+### Editor options
+
+Settings > Editor has three switches:
+
+- **Draw outside the selection** (off): draw anywhere on the frozen screen,
+  for pointing at things during a screen share. Only the selection is copied
+  or saved.
+- **Hints** (on): the prompts at the bottom of the screen.
+- **Compact toolbar** (off): captures open with only text, pin, save, copy
+  and cancel; the arrow next to the grip shows every tool.
+
 ### Keyboard
 
 | Key | Action |

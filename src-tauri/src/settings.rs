@@ -32,6 +32,12 @@ pub struct Settings {
     /// for permission on every start, hence off by default.
     #[serde(default)]
     pub run_as_admin: bool,
+    /// Annotations may go outside the selection; only the selection is exported.
+    pub draw_outside: bool,
+    /// Prompts and notices at the bottom of the overlay.
+    pub hints: bool,
+    /// Toolbar starts collapsed to the finishing buttons.
+    pub compact_toolbar: bool,
     /// "auto" (follow Windows), "en" or "ru".
     #[serde(default = "default_language")]
     pub language: String,
@@ -89,6 +95,9 @@ impl Default for Settings {
             show_magnifier: true,
             autostart: true,
             run_as_admin: false,
+            draw_outside: false,
+            hints: true,
+            compact_toolbar: false,
             language: default_language(),
             schema: SCHEMA,
             keys: crate::keys::Keys::default(),
@@ -149,4 +158,22 @@ pub fn resolve_save_dir(app: &AppHandle, settings: &Settings) -> PathBuf {
         .picture_dir()
         .map(|p| p.join("Voidshot"))
         .unwrap_or_else(|_| std::env::temp_dir().join("Voidshot"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn older_files_get_the_new_editor_options_at_their_defaults() {
+        // A 0.2.2 settings file: none of the editor options existed yet.
+        let old = r#"{"hotkey":"PrintScreen","save_dir":"","format":"png","jpeg_quality":92,
+            "copy_on_save":true,"quick_save":true,"redact_style":"blur","redact_padding":2,
+            "show_magnifier":true,"autostart":true,"run_as_admin":false,"language":"auto","schema":1}"#;
+        let s: Settings = serde_json::from_str(old).unwrap();
+        assert!(!s.draw_outside);
+        assert!(s.hints);
+        assert!(!s.compact_toolbar);
+        assert!(s.show_magnifier);
+    }
 }
