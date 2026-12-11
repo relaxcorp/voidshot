@@ -153,6 +153,23 @@ check("drawing outside: pen stroke painted outside the selection", px[0] > 180 &
 await overlay.screenshot({ path: `${OUT}/overlay-outside.png` });
 await invoke("cancel_capture").catch(() => {});
 
+// 5. Whole-screen selection with real OS mouse clicks: the bar sits inside the
+// selection at the bottom, where the taskbar lives.
+const mouse = (...a) => execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests/e2e/mouse.ps1", ...a.map(String)], { stdio: "inherit" });
+await clearStatus();
+press("Ctrl+Alt+PrintScreen");
+await sleep(2500);
+mouse("click", Math.round(vp[0] / 2), Math.round(vp[1] / 3)); // click without drag = whole monitor
+await sleep(500);
+const barBox = await overlay.evaluate(() => document.getElementById("toolbar").getBoundingClientRect().toJSON());
+console.log("    bar at", JSON.stringify(barBox));
+const btn = await overlay.locator('#toolbar [data-cmd="expand"]').boundingBox();
+mouse("click", Math.round(btn.x + btn.width / 2), Math.round(btn.y + btn.height / 2));
+await sleep(500);
+check("whole screen: OS click on the arrow expands the bar", (await shown()).includes("pen"), await shown());
+await overlay.screenshot({ path: `${OUT}/overlay-fullscreen.png` });
+await invoke("cancel_capture").catch(() => {});
+
 console.log("\n--- diagnostics ---\n" + (await diag()));
 console.log(failed ? `\n${failed} FAILED` : "\nall passed");
 await browser.close().catch(() => {});
