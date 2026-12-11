@@ -18,6 +18,9 @@ const quickSave = $<HTMLInputElement>("quick_save");
 const showMagnifier = $<HTMLInputElement>("show_magnifier");
 const autostart = $<HTMLInputElement>("autostart");
 const runAsAdmin = $<HTMLInputElement>("run_as_admin");
+const drawOutside = $<HTMLInputElement>("draw_outside");
+const hints = $<HTMLInputElement>("hints");
+const compactToolbar = $<HTMLInputElement>("compact_toolbar");
 const language = $<HTMLSelectElement>("language");
 const savedFlag = $<HTMLSpanElement>("saved");
 const keysHint = $<HTMLParagraphElement>("keys_hint");
@@ -87,6 +90,9 @@ async function save(): Promise<void> {
     show_magnifier: showMagnifier.checked,
     autostart: autostart.checked,
     run_as_admin: runAsAdmin.checked,
+    draw_outside: drawOutside.checked,
+    hints: hints.checked,
+    compact_toolbar: compactToolbar.checked,
     language: language.value,
   };
   try {
@@ -156,7 +162,7 @@ quality.addEventListener("input", () => {
 for (const el of [quality, redactStyle, redactPadding, saveDir, language]) {
   el.addEventListener("change", () => void save());
 }
-for (const el of [copyOnSave, quickSave, showMagnifier, autostart, runAsAdmin]) {
+for (const el of [copyOnSave, quickSave, showMagnifier, autostart, runAsAdmin, drawOutside, hints, compactToolbar]) {
   el.addEventListener("change", () => void save());
 }
 
@@ -290,6 +296,9 @@ async function load(): Promise<void> {
   showMagnifier.checked = s.show_magnifier;
   autostart.checked = s.autostart;
   runAsAdmin.checked = s.run_as_admin;
+  drawOutside.checked = s.draw_outside ?? false;
+  hints.checked = s.hints ?? true;
+  compactToolbar.checked = s.compact_toolbar ?? false;
   language.value = ["en", "ru"].includes(s.language) ? s.language : "auto";
   keys = { ...DEFAULT_KEYS, ...s.keys };
   renderKeys();

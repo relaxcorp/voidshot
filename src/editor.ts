@@ -173,8 +173,12 @@ export class Editor {
       return;
     }
 
-    // Drawing tools only act inside the selection.
-    if (!this.selection || !pointInRect(p, this.selection)) return;
+    // Drawing tools act inside the selection, or anywhere when the user turned
+    // that on (to point at things on the frozen screen). Redaction only ever
+    // matters for what gets exported, so it stays inside.
+    if (!this.selection) return;
+    const inside = pointInRect(p, this.selection);
+    if (!inside && (!this.settings.draw_outside || this.tool === "redact")) return;
 
     if (this.tool === "text") {
       // Hand focus to the textarea: keep the canvas from holding the pointer
@@ -274,9 +278,13 @@ export class Editor {
     this.requestRender();
   };
 
-  private onDoubleClick = (): void => {
-    // Double click inside the selection = copy and be done.
-    if (this.phase === "edit") this.run("copy");
+  private onDoubleClick = (e: MouseEvent): void => {
+    // Double click inside the selection = copy and be done. Outside it does
+    // nothing: with drawing outside on, quick clicks there are just drawing.
+    const p = this.toCanvas(e);
+    if (this.phase === "edit" && this.selection && pointInRect(p, this.selection)) {
+      this.run("copy");
+    }
   };
 
   private constrain(from: Point, to: Point): Point {
@@ -569,12 +577,15 @@ export class Editor {
       ctx.fillRect(r.x + r.w, r.y, width - (r.x + r.w), r.h);
     }
 
-    // Annotations, clipped to the selection.
+    // Annotations, clipped to the selection unless drawing outside is on.
+    // Export crops to the selection either way (see render()).
     if (sel) {
       ctx.save();
-      ctx.beginPath();
-      ctx.rect(sel.x, sel.y, sel.w, sel.h);
-      ctx.clip();
+      if (!this.settings.draw_outside) {
+        ctx.beginPath();
+        ctx.rect(sel.x, sel.y, sel.w, sel.h);
+        ctx.clip();
+      }
       for (const shape of this.shapes) drawShape(ctx, shape);
       if (this.drag && !this.drag.handle) {
         const preview = this.buildShape(this.drag);
