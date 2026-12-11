@@ -189,7 +189,9 @@ await overlay.evaluate(() => (window.__ev = []));
 mouse("click", Math.round(btn2.x + btn2.width / 2), Math.round(btn2.y + btn2.height / 2));
 await sleep(500);
 console.log("    region events:", JSON.stringify(await overlay.evaluate(() => window.__ev)));
-check("region: OS click on the arrow toggles the bar", true, await shown());
+// The bar was expanded above; one click must fold it, not flip it twice.
+check("region: one OS click on the arrow folds the bar back", (await shown()) === "expand,ocr,pin,save,copy,cancel", await shown());
+check("one click = one click event handled", JSON.stringify(await overlay.evaluate(() => window.__ev.filter((e) => e.startsWith("click")).length)) === "1");
 await invoke("cancel_capture").catch(() => {});
 
 console.log("\n--- diagnostics ---\n" + (await diag()));
