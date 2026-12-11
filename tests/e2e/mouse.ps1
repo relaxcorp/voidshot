@@ -1,7 +1,7 @@
 # Real mouse input through the OS: `mouse.ps1 click X Y` or `mouse.ps1 drag X1 Y1 X2 Y2`
 # (screen pixels). Before acting, prints which window Windows would deliver
 # the click at X Y to, so z-order problems (taskbar on top) show up.
-param([string]$Action, [int[]]$Coords)
+param([string]$Action, [Parameter(ValueFromRemainingArguments = $true)][int[]]$Coords)
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
