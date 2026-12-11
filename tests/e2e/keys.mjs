@@ -153,6 +153,47 @@ check("drawing outside: pen stroke painted outside the selection", px[0] > 180 &
 await overlay.screenshot({ path: `${OUT}/overlay-outside.png` });
 await invoke("cancel_capture").catch(() => {});
 
+// 5. Whole-screen selection with real OS mouse clicks: the bar sits inside the
+// selection at the bottom, where the taskbar lives.
+const mouse = (...a) => execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests/e2e/mouse.ps1", ...a.map(String)], { stdio: "inherit" });
+await clearStatus();
+press("Ctrl+Alt+PrintScreen");
+await sleep(2500);
+mouse("click", Math.round(vp[0] / 2), Math.round(vp[1] / 3)); // click without drag = whole monitor
+await sleep(500);
+const barBox = await overlay.evaluate(() => document.getElementById("toolbar").getBoundingClientRect().toJSON());
+console.log("    bar at", JSON.stringify(barBox));
+const btn = await overlay.locator('#toolbar [data-cmd="expand"]').boundingBox();
+await overlay.evaluate(() => {
+  window.__ev = [];
+  const name = (el) => (el?.id || el?.dataset?.cmd || el?.dataset?.tool || el?.tagName || "?");
+  for (const t of ["pointerdown", "pointerup", "click", "dblclick", "lostpointercapture", "gotpointercapture"]) {
+    window.addEventListener(t, (e) => window.__ev.push(`${t}@${Math.round(e.clientX)},${Math.round(e.clientY)} on ${name(e.target)} > ${name(e.target?.closest?.("button"))}`), true);
+  }
+});
+const cx = Math.round(btn.x + btn.width / 2), cy = Math.round(btn.y + btn.height / 2);
+console.log("    element at arrow:", await overlay.evaluate(([x, y]) => document.elementFromPoint(x, y)?.outerHTML.slice(0, 70), [cx, cy]));
+mouse("click", cx, cy);
+await sleep(500);
+console.log("    events:", JSON.stringify(await overlay.evaluate(() => window.__ev)));
+console.log("    toolbar class:", await overlay.$eval("#toolbar", (e) => e.className));
+check("whole screen: OS click on the arrow expands the bar", (await shown()).includes("pen"), await shown());
+await overlay.screenshot({ path: `${OUT}/overlay-fullscreen.png` });
+// same arrow, but on a smaller region (the bar sits below it)
+await overlay.evaluate(() => (window.__ev = []));
+mouse("click", 20, 20); // with the select tool: start a fresh selection...
+mouse("drag", Math.round(vp[0] * 0.3), Math.round(vp[1] * 0.2), Math.round(vp[0] * 0.6), Math.round(vp[1] * 0.5));
+await sleep(500);
+const btn2 = await overlay.locator('#toolbar [data-cmd="expand"]').boundingBox();
+await overlay.evaluate(() => (window.__ev = []));
+mouse("click", Math.round(btn2.x + btn2.width / 2), Math.round(btn2.y + btn2.height / 2));
+await sleep(500);
+console.log("    region events:", JSON.stringify(await overlay.evaluate(() => window.__ev)));
+// The bar was expanded above; one click must fold it, not flip it twice.
+check("region: one OS click on the arrow folds the bar back", (await shown()) === "expand,ocr,pin,save,copy,cancel", await shown());
+check("one click = one click event handled", JSON.stringify(await overlay.evaluate(() => window.__ev.filter((e) => e.startsWith("click")).length)) === "1");
+await invoke("cancel_capture").catch(() => {});
+
 console.log("\n--- diagnostics ---\n" + (await diag()));
 console.log(failed ? `\n${failed} FAILED` : "\nall passed");
 await browser.close().catch(() => {});

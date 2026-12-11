@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Fixed: from the second capture on, toolbar clicks could run more than once: the compact toolbar's arrow opened and closed again, and Save, Copy or Pin could act twice. Each capture's toolbar now drops its handlers when it goes
+
 ## 0.3.0
 
 New switches in Settings > Editor:

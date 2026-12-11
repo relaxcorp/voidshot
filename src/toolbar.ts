@@ -132,6 +132,12 @@ export function buildToolbar(
   // only for this capture and resets when the next screenshot rebuilds the bar.
   let userPos: { x: number; y: number } | null = null;
 
+  // The #toolbar element outlives every capture; this bar's listeners on it
+  // (and on window) must go when the bar does, or the next capture's clicks
+  // run once per bar ever built: a toggle flips back, Save saves twice.
+  const listeners = new AbortController();
+  const signal = listeners.signal;
+
   root.addEventListener("pointerdown", (e) => {
     e.stopPropagation();
     const t = e.target as HTMLElement;
@@ -155,9 +161,9 @@ export function buildToolbar(
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
     };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-  });
+    window.addEventListener("pointermove", onMove, { signal });
+    window.addEventListener("pointerup", onUp, { signal });
+  }, { signal });
 
   function closePops(): void {
     colorPop.hidden = true;
@@ -227,7 +233,7 @@ export function buildToolbar(
         return;
     }
     sync();
-  });
+  }, { signal });
 
   widthInput.addEventListener("input", () => {
     editor.strokeWidth = Number(widthInput.value);
@@ -349,11 +355,12 @@ export function buildToolbar(
   };
   raf = requestAnimationFrame(loop);
   const destroy = () => {
+    listeners.abort();
     cancelAnimationFrame(raf);
     root.innerHTML = "";
     root.classList.remove("visible", "vs-compact", "vs-collapsed");
   };
-  window.addEventListener("beforeunload", () => cancelAnimationFrame(raf));
+  window.addEventListener("beforeunload", () => cancelAnimationFrame(raf), { signal });
 
   sync();
   return { sync, destroy };
